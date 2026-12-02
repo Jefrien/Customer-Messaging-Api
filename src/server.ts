@@ -1,3 +1,5 @@
+import { createConversationSender } from './modules/conversations/send-conversation-message.ts';
+import { createWhatsAppTextSender } from './modules/whatsapp/cloud-api.ts';
 import { createConversationReader } from './modules/conversations/prisma-conversation-reader.ts';
 import { createPrismaClient } from './infrastructure/prisma.ts';
 import { createMessageRepository } from './modules/conversations/prisma-message-repository.ts';
@@ -8,6 +10,7 @@ const {
   META_APP_SECRET: appSecret,
   DATABASE_URL: databaseUrl,
   CONVERSATIONS_API_TOKEN: conversationsToken,
+  META_ACCESS_TOKEN: metaAccessToken,
   HOST: host = '127.0.0.1',
   PORT = '3000',
 } = process.env;
@@ -26,11 +29,16 @@ if (!databaseUrl) {
 }
 
 const db = createPrismaClient(databaseUrl);
+const reader = createConversationReader(db);
+const save = createMessageRepository(db);
+const send = metaAccessToken
+  ? createConversationSender(reader, createWhatsAppTextSender(metaAccessToken), save)
+  : undefined;
 const app = buildApp({
   verifyToken,
   appSecret,
-  handleEvent: createMessageRepository(db),
-}, true, { reader: createConversationReader(db), token: conversationsToken });
+  handleEvent: save,
+}, true, { reader, token: conversationsToken, send });
 
 app.addHook('onClose', async () => { await db.$disconnect(); });
 

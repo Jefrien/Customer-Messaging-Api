@@ -1,11 +1,13 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyPluginAsync } from 'fastify';
+import type { createConversationSender } from './send-conversation-message.ts';
 import type { ConversationMessage, ConversationReader } from './conversation-reader.ts';
 import { conversationId, encodeOpaque, parseConversationId, parseListCursor, parseRowId } from './conversation-pagination.ts';
 
 export interface ConversationRoutesOptions {
   token?: string;
   reader: ConversationReader;
+  send?: ReturnType<typeof createConversationSender>;
 }
 
 interface PageQuery {
@@ -21,6 +23,12 @@ const querystring = {
   },
 };
 
+const conversationParams = {
+  type: 'object',
+  required: ['id'],
+  properties: { id: { type: 'string', maxLength: 2048 } },
+};
+
 function serializeMessage({ rowId: _rowId, ...message }: ConversationMessage) {
   return message;
 }
@@ -29,7 +37,7 @@ function digest(value: string) {
   return createHash('sha256').update(value).digest();
 }
 
-export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> = async (app, { token, reader }) => {
+export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> = async (app, { token, reader, send }) => {
   const expected = token ? digest(token) : undefined;
 
   app.addHook('onRequest', async (request, reply) => {
@@ -74,7 +82,7 @@ export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> =
     {
       schema: {
         querystring,
-        params: { type: 'object', required: ['id'], properties: { id: { type: 'string', maxLength: 2048 } } },
+        params: conversationParams,
       },
     },
     async (request, reply) => {
@@ -100,6 +108,53 @@ export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> =
         items: items.map(serializeMessage),
         nextCursor: rows.length > size ? String(items[size - 1].rowId) : null,
       };
+    },
+  );
+
+  app.post<{ Params: { id: string }; Body: { text: string } }>(
+    '/conversations/:id/messages',
+    {
+      async preValidation(request, reply) {
+        if (typeof request.body?.text !== 'string') {
+          return reply.code(400).send({ message: 'A text string is required' });
+        }
+      },
+      schema: {
+        params: conversationParams,
+        body: {
+          type: 'object',
+          required: ['text'],
+          properties: { text: { type: 'string', minLength: 1, maxLength: 4096, pattern: '\\S' } },
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!send) {
+        return reply.code(503).send({ message: 'Conversation sending is not configured' });
+      }
+      const identity = parseConversationId(request.params.id);
+      if (!identity) {
+        return reply.code(404).send({ message: 'Conversation not found' });
+      }
+
+      const result = await send(identity, request.body.text);
+      switch (result.kind) {
+        case 'not-found':
+          return reply.code(404).send({ message: 'Conversation not found' });
+        case 'stored':
+          return reply.code(201).send({ wamid: result.wamid, status: 'accepted', persisted: true });
+        case 'accepted-without-history':
+          request.log.error({ wamid: result.wamid }, 'Meta accepted the message but saving it failed');
+          return reply.code(202).send({ wamid: result.wamid, status: 'accepted', persisted: false });
+        case 'rejected':
+          return reply.code(result.providerCode === 131047 ? 422 : 502).send({
+            status: 'rejected',
+            message: result.providerCode === 131047 ? 'The WhatsApp customer service window has expired' : 'WhatsApp rejected the message',
+            providerCode: result.providerCode,
+          });
+        case 'unknown':
+          return reply.code(502).send({ status: 'unknown', message: 'WhatsApp acceptance could not be confirmed' });
+      }
     },
   );
 };

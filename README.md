@@ -60,7 +60,7 @@ pm2 save
 
 ## Lectura de conversaciones
 
-Configura `CONVERSATIONS_API_TOKEN` en el `.env` del servidor con un valor aleatorio, por ejemplo uno generado con `openssl rand -hex 32`. Reinicia la API para cargarlo. Envía el token como `Authorization: Bearer <token>` desde un cliente de confianza. El token da acceso de lectura a todos los números de esta instalación.
+Configura `CONVERSATIONS_API_TOKEN` en el `.env` del servidor con un valor aleatorio, por ejemplo uno generado con `openssl rand -hex 32`. Reinicia la API para cargarlo. Envía el token como `Authorization: Bearer <token>` desde un cliente de confianza. El token da acceso de lectura y envío a todos los números de esta instalación.
 
 - `GET /conversations?limit=20` devuelve los hilos ordenados por el mensaje más recientemente guardado.
 - `GET /conversations/:id/messages?limit=20` devuelve el historial del hilo, con los mensajes más recientemente guardados primero. Usa el `id` que devuelve la lista.
@@ -71,3 +71,18 @@ Las dos rutas responden con `items` y `nextCursor`. Para avanzar, envía el valo
 curl -H "Authorization: Bearer $CONVERSATIONS_API_TOKEN" \
   'https://crm.dulcetentaciongt.com/conversations?limit=20'
 ```
+
+## Envío de texto desde el CRM
+
+Usa el mismo `CONVERSATIONS_API_TOKEN` de las consultas. Configura también `META_ACCESS_TOKEN` en el `.env` del servidor con un token autorizado para enviar desde el número comercial. Guarda el token de Meta únicamente en el servidor.
+
+```sh
+curl -X POST "https://crm.dulcetentaciongt.com/conversations/$CONVERSATION_ID/messages" \
+  -H "Authorization: Bearer $CONVERSATIONS_API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"text":"Hola, ¿en qué te podemos ayudar?"}'
+```
+
+La ruta acepta texto de hasta 4096 caracteres dentro de la ventana de atención de WhatsApp. Graph API v27.0 usa el BSUID cuando el hilo lo tiene y usa el teléfono para los hilos identificados solo por teléfono. Un `201` indica que Meta aceptó el mensaje y que se guardó con origen `CLOUD_API`. Los webhooks de estado indican la entrega. [Referencia de Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages)
+
+Si la API devuelve `status: "unknown"`, comprueba el resultado antes de volver a enviar el texto. Si devuelve `202` con `persisted: false`, Meta ya lo aceptó y la escritura del historial falló. El WAMID permite investigar el envío.

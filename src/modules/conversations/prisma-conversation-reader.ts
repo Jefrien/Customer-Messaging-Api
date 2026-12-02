@@ -60,6 +60,14 @@ export function createConversationReader(db: PrismaClient): ConversationReader {
       return message !== null;
     },
 
+    recipientDetails(identity) {
+      return db.whatsAppMessage.findFirst({
+        where: conversationFilter(identity),
+        orderBy: { rowId: 'desc' },
+        select: { peerPhone: true, peerParentUserId: true },
+      });
+    },
+
     messages(identity, before, limit) {
       return db.whatsAppMessage.findMany({
         where: {

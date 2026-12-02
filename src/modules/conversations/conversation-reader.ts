@@ -33,5 +33,9 @@ export interface ConversationReader {
   latestRowId(): Promise<bigint>;
   list(page: ConversationPage): Promise<ConversationSummary[]>;
   exists(identity: ConversationIdentity): Promise<boolean>;
+  recipientDetails(identity: ConversationIdentity): Promise<{
+    peerPhone: string | null;
+    peerParentUserId: string | null;
+  } | null>;
   messages(identity: ConversationIdentity, before: bigint | undefined, limit: number): Promise<ConversationMessage[]>;
 }
