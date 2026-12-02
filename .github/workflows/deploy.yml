@@ -1,6 +1,8 @@
 name: Deploy dist to CloudPanel
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -37,7 +39,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y sshpass rsync
 
-      - name: Upload dist
+      - name: Upload dist and restart PM2
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
@@ -61,3 +63,6 @@ jobs:
           rsync --recursive --times --delay-updates --secluded-args --mkpath \
             -e 'sshpass -e ssh -p 22 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15' \
             -- dist/ "$SSH_USER@$host:${SSH_PATH%/}/dist/"
+
+          sshpass -e ssh -p 22 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
+            -l "$SSH_USER" -- "$SSH_HOST" 'pm2 restart customer-messaging-api'

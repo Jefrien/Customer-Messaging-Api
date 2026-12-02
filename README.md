@@ -47,6 +47,13 @@ En GitHub, crea estos cuatro secretos en **Settings → Secrets and variables �
 | `SSH_PASSWORD` | Contraseña SSH del usuario |
 | `SSH_PATH` | Directorio absoluto del sitio, por ejemplo `/home/usuario/htdocs/api.example.com` |
 
-Ejecuta **Actions → Deploy dist to CloudPanel → Run workflow**. El workflow compila con Node.js 24 y sincroniza el contenido de `dist/` a `SSH_PATH/dist/` vía SSH en el puerto 22. El usuario necesita permiso de escritura y el servidor debe tener `rsync`. Cada runner acepta la clave que presenta el servidor en su primera conexión.
+Cada push a `main` inicia el deploy. También puedes ejecutarlo desde **Actions → Deploy dist to CloudPanel → Run workflow**. El workflow compila con Node.js 24 y sincroniza el contenido de `dist/` a `SSH_PATH/dist/` vía SSH en el puerto 22. El usuario necesita permiso de escritura y el servidor debe tener `rsync`. Cada runner acepta la clave que presenta el servidor en su primera conexión.
 
-Para ejecutar la API, el servidor debe tener Node.js, el manifiesto con `"type": "module"`, las dependencias de producción y el `.env` configurado. La transferencia termina al subir los archivos compilados. Las migraciones y el reinicio de la aplicación se gestionan en el servidor.
+Para ejecutar la API, el servidor debe tener Node.js, el manifiesto con `"type": "module"`, las dependencias de producción y el `.env` configurado. El workflow reinicia el proceso PM2 `customer-messaging-api` después de subir `dist/`. Para registrarlo por primera vez, ejecuta estos comandos desde el directorio del sitio con el mismo usuario SSH del deploy y con `dist/` disponible.
+
+```sh
+pm2 start dist/server.js --name customer-messaging-api --node-args="--env-file-if-exists=.env"
+pm2 save
+```
+
+`pm2` debe estar en el `PATH` de las sesiones SSH no interactivas del usuario. Las migraciones se gestionan en el servidor.
