@@ -1,0 +1,52 @@
+# Cloud WhatsApp CRM
+
+API de Fastify con TypeScript estricto y Prisma para MySQL. `whatsapp` valida y traduce los webhooks de Meta, `conversations` define y persiste sus eventos, y `agent` define el contrato para procesar mensajes entrantes.
+
+## Desarrollo local
+
+Requiere Node.js 24 o superior, pnpm 12.25.1 y una base de datos MySQL disponible.
+
+```sh
+pnpm install
+cp .env.example .env
+```
+
+Configura `DATABASE_URL` con la conexión a MySQL, `META_WEBHOOK_VERIFY_TOKEN` con el token de verificación y `META_APP_SECRET` con el secreto de la aplicación de Meta. Para una conexión TCP con TLS verificado, agrega `?sslaccept=strict` a la URL.
+
+```sh
+pnpm db:migrate
+pnpm db:generate
+pnpm dev
+```
+
+La API escucha en `127.0.0.1:3000` por defecto. Usa `pnpm typecheck` después de generar el cliente. `pnpm build` genera el cliente y compila la API. `pnpm start` ejecuta la versión compilada.
+
+## Webhook de Meta
+
+Configura una URL pública HTTPS que termine en `/webhooks/whatsapp`, suscribe la aplicación a la cuenta de WhatsApp Business y habilita los campos `messages` y `smb_message_echoes` con Graph API v27.0. Para recibir ecos, el número debe estar habilitado para coexistencia entre WhatsApp Business App y Cloud API. [Referencia de Meta sobre ecos](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/smb_message_echoes/)
+
+- `GET /webhooks/whatsapp` valida el modo y token de suscripción, y devuelve el challenge como texto.
+- `POST /webhooks/whatsapp` verifica la firma del cuerpo original, valida el lote y confirma la recepción después de guardar los eventos de mensajes.
+
+## Modelos
+
+- `WhatsAppMessage` guarda mensajes entrantes y envíos manuales recibidos en `smb_message_echoes`. Conserva el payload, el WAMID, el origen y el identificador BSUID o teléfono del contacto cuando están disponibles.
+- `WhatsAppMessageStatus` guarda los estados de `messages.statuses` por WAMID.
+- `WhatsAppMessageChange` guarda ediciones y revocaciones del Business App, con el WAMID original y el payload del cambio.
+
+Cada modelo deduplica reintentos y permite guardar estados o cambios que lleguen antes que el mensaje. Los futuros clientes que envíen vía Cloud API deberán guardar el mensaje con origen `CLOUD_API` y el WAMID devuelto al enviarlo. Ese WAMID permite asociar los estados que lleguen después. [Referencia de Meta sobre mensajes y estados](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/)
+
+## Deploy a CloudPanel
+
+En GitHub, crea estos cuatro secretos en **Settings → Secrets and variables → Actions**.
+
+| Secreto | Valor |
+| --- | --- |
+| `SSH_HOST` | IP del servidor CloudPanel |
+| `SSH_USER` | Usuario SSH del sitio |
+| `SSH_PASSWORD` | Contraseña SSH del usuario |
+| `SSH_PATH` | Directorio absoluto del sitio, por ejemplo `/home/usuario/htdocs/api.example.com` |
+
+Ejecuta **Actions → Deploy dist to CloudPanel → Run workflow**. El workflow compila con Node.js 24 y sincroniza el contenido de `dist/` a `SSH_PATH/dist/` vía SSH en el puerto 22. El usuario necesita permiso de escritura y el servidor debe tener `rsync`. Cada runner acepta la clave que presenta el servidor en su primera conexión.
+
+Para ejecutar la API, el servidor debe tener Node.js, el manifiesto con `"type": "module"`, las dependencias de producción y el `.env` configurado. La transferencia termina al subir los archivos compilados. Las migraciones y el reinicio de la aplicación se gestionan en el servidor.

@@ -1,0 +1,69 @@
+generator client {
+  provider               = "prisma-client"
+  output                 = "../src/generated/prisma"
+  moduleFormat           = "esm"
+  importFileExtension    = "ts"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+enum MessageOrigin {
+  CUSTOMER
+  WHATSAPP_BUSINESS_APP
+  CLOUD_API
+}
+
+model WhatsAppMessage {
+  rowId            BigInt        @id @default(autoincrement())
+  accountId        String        @db.VarChar(64)
+  phoneNumberId    String        @db.VarChar(64)
+  wamid            String        @db.VarChar(512)
+  origin           MessageOrigin
+  type             String        @db.VarChar(64)
+  peerPhone        String?       @db.VarChar(32)
+  peerUserId       String?       @db.VarChar(128)
+  peerParentUserId String?       @db.VarChar(128)
+  sentAt           DateTime?
+  payload          Json
+  receivedAt       DateTime      @default(now())
+
+  @@unique([accountId, phoneNumberId, wamid], map: "wa_message_identity")
+  @@index([accountId, phoneNumberId, peerUserId, sentAt], map: "wa_message_peer")
+  @@index([accountId, phoneNumberId, peerPhone, sentAt], map: "wa_message_phone")
+}
+
+model WhatsAppMessageStatus {
+  rowId         BigInt   @id @default(autoincrement())
+  accountId     String   @db.VarChar(64)
+  phoneNumberId String   @db.VarChar(64)
+  wamid         String   @db.VarChar(512)
+  status        String   @db.VarChar(64)
+  occurredAt    DateTime?
+  payload       Json
+  eventKey      String   @unique @db.Char(64)
+  receivedAt    DateTime @default(now())
+
+  @@index([accountId, phoneNumberId, wamid, occurredAt], map: "wa_status_message")
+}
+
+enum MessageChangeKind {
+  EDIT
+  REVOKE
+}
+
+model WhatsAppMessageChange {
+  rowId         BigInt            @id @default(autoincrement())
+  accountId     String            @db.VarChar(64)
+  phoneNumberId String            @db.VarChar(64)
+  wamid         String            @db.VarChar(512)
+  originalWamid String            @db.VarChar(512)
+  kind          MessageChangeKind
+  occurredAt    DateTime?
+  payload       Json
+  receivedAt    DateTime          @default(now())
+
+  @@unique([accountId, phoneNumberId, wamid], map: "wa_change_identity")
+  @@index([accountId, phoneNumberId, originalWamid, occurredAt], map: "wa_change_original")
+}

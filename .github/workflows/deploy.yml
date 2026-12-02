@@ -1,0 +1,63 @@
+name: Deploy dist to CloudPanel
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudpanel-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - uses: pnpm/action-setup@v4
+
+      - name: Build API
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          test -f dist/server.js
+
+      - name: Install transfer tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y sshpass rsync
+
+      - name: Upload dist
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSHPASS: ${{ secrets.SSH_PASSWORD }}
+          SSH_PATH: ${{ secrets.SSH_PATH }}
+        run: |
+          set -euo pipefail
+          : "${SSH_HOST:?Set SSH_HOST}" "${SSH_USER:?Set SSH_USER}"
+          : "${SSHPASS:?Set SSH_PASSWORD}" "${SSH_PATH:?Set SSH_PATH}"
+          if [[ "${SSH_PATH}" != /* || "${SSH_PATH%/}" == "" ]]; then
+            echo 'SSH_PATH must be an absolute site directory.'
+            exit 1
+          fi
+
+          # Rsync uses brackets to delimit an IPv6 address.
+          host="$SSH_HOST"
+          if [[ "$host" == *:* ]]; then
+            host="[$host]"
+          fi
+
+          rsync --recursive --times --delay-updates --secluded-args --mkpath \
+            -e 'sshpass -e ssh -p 22 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15' \
+            -- dist/ "$SSH_USER@$host:${SSH_PATH%/}/dist/"
