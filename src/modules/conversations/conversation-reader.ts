@@ -16,6 +16,10 @@ export interface ConversationMessage {
   payload: JsonValue;
 }
 
+export interface ConversationMessageWithStatus extends ConversationMessage {
+  deliveryStatus: { status: string; occurredAt: Date | null } | null;
+}
+
 export interface ConversationSummary {
   identity: ConversationIdentity;
   peerPhone: string | null;
@@ -33,9 +37,10 @@ export interface ConversationReader {
   latestRowId(): Promise<bigint>;
   list(page: ConversationPage): Promise<ConversationSummary[]>;
   exists(identity: ConversationIdentity): Promise<boolean>;
+  hasIncomingMessage(identity: ConversationIdentity, wamid: string): Promise<boolean>;
   recipientDetails(identity: ConversationIdentity): Promise<{
     peerPhone: string | null;
     peerParentUserId: string | null;
   } | null>;
-  messages(identity: ConversationIdentity, before: bigint | undefined, limit: number): Promise<ConversationMessage[]>;
+  messages(identity: ConversationIdentity, before: bigint | undefined, limit: number): Promise<ConversationMessageWithStatus[]>;
 }

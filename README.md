@@ -65,6 +65,8 @@ Configura `CONVERSATIONS_API_TOKEN` en el `.env` del servidor con un valor aleat
 - `GET /conversations?limit=20` devuelve los hilos ordenados por el mensaje más recientemente guardado.
 - `GET /conversations/:id/messages?limit=20` devuelve el historial del hilo, con los mensajes más recientemente guardados primero. Usa el `id` que devuelve la lista.
 
+En el historial, cada mensaje incluye `deliveryStatus`, con el último `status` y su fecha `occurredAt`. El campo es `null` para mensajes entrantes y salientes sin estado recibido. Los estados se ordenan por la fecha del evento de Meta, aunque los webhooks lleguen desordenados.
+
 Las dos rutas responden con `items` y `nextCursor`. Para avanzar, envía el valor en `cursor` al mismo endpoint. Un cursor nulo indica que se alcanzó el final. `limit` admite de 1 a 100. El hilo se agrupa por cuenta, número comercial y BSUID. Los mensajes sin BSUID se agrupan con el teléfono disponible, por lo que un historial antiguo basado solo en teléfono puede aparecer separado.
 
 ```sh
@@ -86,3 +88,16 @@ curl -X POST "https://crm.dulcetentaciongt.com/conversations/$CONVERSATION_ID/me
 La ruta acepta texto de hasta 4096 caracteres dentro de la ventana de atención de WhatsApp. Graph API v27.0 usa el BSUID cuando el hilo lo tiene y usa el teléfono para los hilos identificados solo por teléfono. Un `201` indica que Meta aceptó el mensaje y que se guardó con origen `CLOUD_API`. Los webhooks de estado indican la entrega. [Referencia de Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages)
 
 Si la API devuelve `status: "unknown"`, comprueba el resultado antes de volver a enviar el texto. Si devuelve `202` con `persisted: false`, Meta ya lo aceptó y la escritura del historial falló. El WAMID permite investigar el envío.
+
+## Confirmación de lectura y escritura
+
+Usa `POST /conversations/:id/read` con el mismo token Bearer. Envía el WAMID de un mensaje entrante del hilo. Agrega `"typing": true` cuando empieces a redactar para que WhatsApp muestre «escribiendo…» y confirme la lectura en la misma solicitud. Para enviar solo la confirmación de lectura, omite el campo. [Confirmaciones de lectura de Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/mark-message-as-read) · [Indicador de escritura de Meta](https://www.postman.com/meta/whatsapp-business-platform/request/lhf0duq/send-typing-indicator-and-read-receipt)
+
+```sh
+curl -X POST "https://crm.dulcetentaciongt.com/conversations/$CONVERSATION_ID/read" \
+  -H "Authorization: Bearer $CONVERSATIONS_API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"wamid":"wamid.ID_DEL_MENSAJE_ENTRANTE","typing":true}'
+```
+
+Al confirmar Meta la operación, la API devuelve el WAMID, `status: "read"` y el valor de `typing`.

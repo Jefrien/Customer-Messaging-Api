@@ -8,6 +8,7 @@ export interface ConversationRoutesOptions {
   token?: string;
   reader: ConversationReader;
   send?: ReturnType<typeof createConversationSender>;
+  markRead?: (phoneNumberId: string, wamid: string, typing: boolean) => Promise<boolean>;
 }
 
 interface PageQuery {
@@ -29,7 +30,7 @@ const conversationParams = {
   properties: { id: { type: 'string', maxLength: 2048 } },
 };
 
-function serializeMessage({ rowId: _rowId, ...message }: ConversationMessage) {
+function serializeMessage<Message extends ConversationMessage>({ rowId: _rowId, ...message }: Message) {
   return message;
 }
 
@@ -37,7 +38,7 @@ function digest(value: string) {
   return createHash('sha256').update(value).digest();
 }
 
-export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> = async (app, { token, reader, send }) => {
+export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> = async (app, { token, reader, send, markRead }) => {
   const expected = token ? digest(token) : undefined;
 
   app.addHook('onRequest', async (request, reply) => {
@@ -155,6 +156,46 @@ export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> =
         case 'unknown':
           return reply.code(502).send({ status: 'unknown', message: 'WhatsApp acceptance could not be confirmed' });
       }
+    },
+  );
+
+  app.post<{ Params: { id: string }; Body: { wamid: string; typing?: boolean } }>(
+    '/conversations/:id/read',
+    {
+      async preValidation(request, reply) {
+        const body = request.body;
+        if (typeof body?.wamid !== 'string' || (body.typing !== undefined && typeof body.typing !== 'boolean')) {
+          return reply.code(400).send({ message: 'A WAMID and optional boolean typing flag are required' });
+        }
+      },
+      schema: {
+        params: conversationParams,
+        body: {
+          type: 'object',
+          required: ['wamid'],
+          properties: {
+            wamid: { type: 'string', pattern: '^wamid\\.\\S+$', maxLength: 512 },
+            typing: { type: 'boolean' },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!markRead) {
+        return reply.code(503).send({ message: 'WhatsApp read receipts are not configured' });
+      }
+
+      const identity = parseConversationId(request.params.id);
+      const { wamid, typing = false } = request.body;
+      if (!identity || !await reader.hasIncomingMessage(identity, wamid)) {
+        return reply.code(404).send({ message: 'Incoming message not found in this conversation' });
+      }
+
+      if (!await markRead(identity.phoneNumberId, wamid, typing)) {
+        return reply.code(502).send({ message: 'WhatsApp did not confirm the read receipt' });
+      }
+
+      return { wamid, status: 'read', typing };
     },
   );
 };

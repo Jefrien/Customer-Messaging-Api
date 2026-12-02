@@ -1,5 +1,5 @@
 import { createConversationSender } from './modules/conversations/send-conversation-message.ts';
-import { createWhatsAppTextSender } from './modules/whatsapp/cloud-api.ts';
+import { createWhatsAppReadReceiptSender, createWhatsAppTextSender } from './modules/whatsapp/cloud-api.ts';
 import { createConversationReader } from './modules/conversations/prisma-conversation-reader.ts';
 import { createPrismaClient } from './infrastructure/prisma.ts';
 import { createMessageRepository } from './modules/conversations/prisma-message-repository.ts';
@@ -34,11 +34,12 @@ const save = createMessageRepository(db);
 const send = metaAccessToken
   ? createConversationSender(reader, createWhatsAppTextSender(metaAccessToken), save)
   : undefined;
+const markRead = metaAccessToken ? createWhatsAppReadReceiptSender(metaAccessToken) : undefined;
 const app = buildApp({
   verifyToken,
   appSecret,
   handleEvent: save,
-}, true, { reader, token: conversationsToken, send });
+}, true, { reader, token: conversationsToken, send, markRead });
 
 app.addHook('onClose', async () => { await db.$disconnect(); });
 
