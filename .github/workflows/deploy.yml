@@ -34,6 +34,16 @@ jobs:
           pnpm build
           test -f dist/server.js
 
+      - name: Package production dependencies
+        run: |
+          runtime_dir="$(mktemp -d "$RUNNER_TEMP/api-runtime.XXXXXX")"
+          cp package.json pnpm-lock.yaml pnpm-workspace.yaml "$runtime_dir/"
+          pnpm --dir "$runtime_dir" install --prod --frozen-lockfile
+          mv "$runtime_dir/node_modules" dist/
+          cp package.json dist/
+          cd dist
+          node --input-type=module -e "await import('./infrastructure/prisma.js'); await import('./app.js')"
+
       - name: Install transfer tools
         run: |
           sudo apt-get update
@@ -60,7 +70,7 @@ jobs:
             host="[$host]"
           fi
 
-          rsync --recursive --times --delay-updates --secluded-args --mkpath \
+          rsync --recursive --links --times --delay-updates --secluded-args --mkpath \
             -e 'sshpass -e ssh -p 22 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15' \
             -- dist/ "$SSH_USER@$host:${SSH_PATH%/}/dist/"
 
