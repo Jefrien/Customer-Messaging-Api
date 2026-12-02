@@ -57,3 +57,17 @@ pm2 save
 ```
 
 `pm2` debe estar en el `PATH` de las sesiones SSH no interactivas del usuario. Las migraciones se gestionan en el servidor.
+
+## Lectura de conversaciones
+
+Configura `CONVERSATIONS_API_TOKEN` en el `.env` del servidor con un valor aleatorio, por ejemplo uno generado con `openssl rand -hex 32`. Reinicia la API para cargarlo. Envía el token como `Authorization: Bearer <token>` desde un cliente de confianza. El token da acceso de lectura a todos los números de esta instalación.
+
+- `GET /conversations?limit=20` devuelve los hilos ordenados por el mensaje más recientemente guardado.
+- `GET /conversations/:id/messages?limit=20` devuelve el historial del hilo, con los mensajes más recientemente guardados primero. Usa el `id` que devuelve la lista.
+
+Las dos rutas responden con `items` y `nextCursor`. Para avanzar, envía el valor en `cursor` al mismo endpoint. Un cursor nulo indica que se alcanzó el final. `limit` admite de 1 a 100. El hilo se agrupa por cuenta, número comercial y BSUID. Los mensajes sin BSUID se agrupan con el teléfono disponible, por lo que un historial antiguo basado solo en teléfono puede aparecer separado.
+
+```sh
+curl -H "Authorization: Bearer $CONVERSATIONS_API_TOKEN" \
+  'https://crm.dulcetentaciongt.com/conversations?limit=20'
+```
