@@ -6,6 +6,7 @@ import { createRedisWorkerSignal } from './infrastructure/redis-worker-signal.ts
 import { createPrismaClient } from './infrastructure/prisma.ts';
 import { createMessageRepository } from './modules/conversations/prisma-message-repository.ts';
 import { buildApp } from './app.ts';
+import { createStaffAuthService } from './modules/auth/staff-auth.ts';
 
 const {
   META_WEBHOOK_VERIFY_TOKEN: verifyToken,
@@ -15,6 +16,7 @@ const {
   META_ACCESS_TOKEN: metaAccessToken,
   REDIS_URL: redisUrl,
   AGENT_QUEUE_ENABLED: agentQueueEnabled,
+  CRM_ALLOWED_ORIGINS: allowedOrigins = 'capacitor://localhost,https://localhost,http://localhost,http://localhost:5173',
   HOST: host = '127.0.0.1',
   PORT = '3000',
 } = process.env;
@@ -34,11 +36,12 @@ if (!databaseUrl) {
 
 const db = createPrismaClient(databaseUrl);
 const reader = createConversationReader(db);
+const staffAuth = createStaffAuthService(db);
 const agentQueue = agentQueueEnabled === 'true'
   ? { notify: redisUrl ? createRedisWorkerSignal(redisUrl).notify : undefined }
   : undefined;
 const save = createMessageRepository(db, agentQueue);
-const agentControl = agentQueue ? createConversationAgentControl(db) : undefined;
+const agentControl = createConversationAgentControl(db);
 const send = metaAccessToken
   ? createConversationSender(reader, createWhatsAppTextSender(metaAccessToken), save)
   : undefined;
@@ -47,7 +50,8 @@ const app = buildApp({
   verifyToken,
   appSecret,
   handleEvent: save,
-}, true, { reader, token: conversationsToken, send, markRead, agentControl });
+}, true, { reader, token: conversationsToken, auth: staffAuth, send, markRead, agentControl },
+allowedOrigins.split(',').map((origin) => origin.trim()).filter(Boolean));
 
 app.addHook('onClose', async () => { await db.$disconnect(); });
 
