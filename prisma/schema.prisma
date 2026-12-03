@@ -217,3 +217,25 @@ model CustomerOrderItem {
 
   @@index([orderId], map: "customer_order_item_order")
 }
+
+model StaffUser {
+  id           String         @id @default(uuid()) @db.Char(36)
+  email        String         @unique @db.VarChar(254)
+  passwordHash String         @db.VarChar(200)
+  active       Boolean        @default(true)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  sessions     StaffSession[]
+}
+
+model StaffSession {
+  id        String    @id @default(uuid()) @db.Char(36)
+  tokenHash String    @unique @db.Char(64)
+  userId    String    @db.Char(36)
+  user      StaffUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, expiresAt], map: "staff_session_user_expiry")
+}
