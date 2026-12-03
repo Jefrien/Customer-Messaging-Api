@@ -4,15 +4,26 @@ import { conversationRoutes } from './modules/conversations/conversations.routes
 import type { ConversationRoutesOptions } from './modules/conversations/conversations.routes.ts';
 import { whatsappRoutes } from './modules/whatsapp/webhook.routes.ts';
 import type { WhatsAppOptions } from './modules/whatsapp/webhook.service.ts';
+import type { PrismaClient } from './generated/prisma/client.ts';
+import type { createStaffAuthService } from './modules/auth/staff-auth.ts';
+import type { PushDeviceDirectory } from './modules/notifications/push-device-directory.ts';
+import { ordersRoutes } from './modules/orders/orders.routes.ts';
+import { notificationsRoutes } from './modules/notifications/notifications.routes.ts';
 
-export function buildApp(options: WhatsAppOptions, logger = false, conversations?: ConversationRoutesOptions, corsOrigins: readonly string[] = []) {
+export interface AdminRoutesOptions {
+  db: PrismaClient;
+  auth: ReturnType<typeof createStaffAuthService>;
+  devices: PushDeviceDirectory;
+}
+
+export function buildApp(options: WhatsAppOptions, logger = false, conversations?: ConversationRoutesOptions, corsOrigins: readonly string[] = [], admin?: AdminRoutesOptions) {
   const app = Fastify({ logger, logController: new LogController({ disableRequestLogging: true }) });
   const allowedOrigins = new Set(corsOrigins);
   app.addHook('onRequest', async (request, reply) => {
     const origin = request.headers.origin;
     if (origin && allowedOrigins.has(origin)) {
       reply.header('Access-Control-Allow-Origin', origin);
-      reply.header('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
+      reply.header('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
       reply.header('Access-Control-Allow-Headers', 'Authorization, Content-Type');
       reply.header('Vary', 'Origin');
     }
@@ -42,6 +53,10 @@ export function buildApp(options: WhatsAppOptions, logger = false, conversations
   app.register(whatsappRoutes, options);
   if (conversations) {
     app.register(conversationRoutes, conversations);
+  }
+  if (admin) {
+    app.register(ordersRoutes, { db: admin.db, auth: admin.auth });
+    app.register(notificationsRoutes, { devices: admin.devices, auth: admin.auth });
   }
   return app;
 }

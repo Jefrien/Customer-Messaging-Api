@@ -11,6 +11,9 @@ import { createCatalogImageSender } from './modules/agent/send-catalog-image.ts'
 import { createCustomerOrder } from './modules/agent/create-customer-order.ts';
 import { createConversationAgentControl } from './modules/agent/conversation-agent-control.ts';
 import { resolveConversationIdentity } from './modules/conversations/conversation-scope.ts';
+import { createPushDeviceDirectory } from './modules/notifications/push-device-directory.ts';
+import { createFirebaseFcmSender } from './modules/notifications/firebase-fcm.ts';
+import { runPushNotificationWorker } from './modules/notifications/push-notification-worker.ts';
 
 const {
   DATABASE_URL: databaseUrl,
@@ -29,6 +32,8 @@ const {
   AGENT_PAYMENT_ACCOUNT_2_HOLDER: paymentAccount2Holder,
   AGENT_MENU_IMAGE_URL = 'https://dulcetentaciongt.com/wp-content/uploads/2026/08/Menus-Nuevos.png',
   AGENT_WORKER_CONCURRENCY = '5',
+  PUSH_NOTIFICATIONS_ENABLED: pushNotificationsEnabled = 'false',
+  FIREBASE_SERVICE_ACCOUNT_PATH: firebaseServiceAccountPath,
 } = process.env;
 if (!databaseUrl) {
   throw new Error('Set DATABASE_URL');
@@ -44,6 +49,12 @@ if (agentEnabled !== 'true' && agentEnabled !== 'false') {
 if (agentTestMode !== 'true' && agentTestMode !== 'false') {
   throw new Error('AGENT_TEST_MODE must be true or false');
 }
+if (pushNotificationsEnabled !== 'true' && pushNotificationsEnabled !== 'false') {
+  throw new Error('PUSH_NOTIFICATIONS_ENABLED must be true or false');
+}
+if (pushNotificationsEnabled === 'true' && !firebaseServiceAccountPath) {
+  throw new Error('Set FIREBASE_SERVICE_ACCOUNT_PATH to enable push notifications');
+}
 const normalizedTestPhoneNumber = agentTestPhoneNumber?.replace(/\D/g, '');
 if (agentTestMode === 'true' && (!normalizedTestPhoneNumber || normalizedTestPhoneNumber.length < 8 || normalizedTestPhoneNumber.length > 15)) {
   throw new Error('Set AGENT_TEST_PHONE_NUMBER to a valid phone number when AGENT_TEST_MODE=true');
@@ -56,6 +67,7 @@ if (agentEnabled === 'true' && !metaAccessToken) {
 }
 
 const db = createPrismaClient(databaseUrl);
+const pushDevices = createPushDeviceDirectory(db);
 const redis = redisUrl ? createRedisWorkerSignal(redisUrl) : undefined;
 const paymentDetails = [
   paymentAccount1Name && paymentAccount1Number && paymentAccount1Holder && `${paymentAccount1Name}: cuenta ${paymentAccount1Number}; titular: ${paymentAccount1Holder}.`,
@@ -78,13 +90,33 @@ process.once('SIGTERM', () => shutdown.abort());
 
 try {
   await db.$connect();
-  console.info('Agent worker started', { concurrency });
-  if (agentEnabled) {
-    const ignoreMessagesBefore = new Date();
-    const testPhoneNumber = agentTestMode === 'true' ? normalizedTestPhoneNumber : undefined;
-    console.info('Agent response scope', { testMode: agentTestMode === 'true', testPhoneConfigured: Boolean(testPhoneNumber) });
-    await runAgentWorker({
-      queue: createAgentQueue(db, ignoreMessagesBefore, testPhoneNumber),
+  console.info('Background worker connected');
+  const pushTask = pushNotificationsEnabled === 'true'
+    ? createFirebaseFcmSender(firebaseServiceAccountPath!, pushDevices).then((send) => {
+        console.info('Push notification worker started');
+        return runPushNotificationWorker({
+          db,
+          send,
+          signal: shutdown.signal,
+          logError(error, jobId) {
+            console.error('Push notification worker error', {
+              phase: jobId ? 'send' : 'poll',
+              jobId,
+              ...errorDetails(error),
+            });
+          },
+        });
+      })
+    : undefined;
+  let agentTask: Promise<void> | undefined;
+  if (agentEnabled === 'true') {
+    console.info('Agent worker started', {
+      concurrency,
+      testMode: agentTestMode === 'true',
+      testPhoneConfigured: Boolean(normalizedTestPhoneNumber),
+    });
+    agentTask = runAgentWorker({
+      queue: createAgentQueue(db, new Date(), agentTestMode === 'true' ? normalizedTestPhoneNumber : undefined),
       agent: createOpenAIAgent({
         apiKey: openAiApiKey!, db, model: agentModel, paymentDetails, sendCatalogImage,
         onThinking: markIncomingReadAndType && (async (message) => {
@@ -119,15 +151,27 @@ try {
         console.info('Agent job skipped', { jobId: String(id), reason });
       },
       logCompleted({ id, attempts, message }) {
-        console.info('Agent job processed', { jobId: String(id), attempt: attempts, wamid: message.id, phoneNumberId: message.phoneNumberId });
+        console.info('Agent job processed', {
+          jobId: String(id),
+          attempt: attempts,
+          wamid: message.id,
+          phoneNumberId: message.phoneNumberId,
+        });
       },
       logError(context, error) {
-        console.error('Agent worker error', { ...context, ...(error === undefined ? {} : errorDetails(error)) });
+        console.error('Agent worker error', {
+          ...context,
+          ...(error === undefined ? {} : errorDetails(error)),
+        });
       },
     });
   } else {
     console.info('Agent worker idle; queued messages will wait until AGENT_ENABLED=true');
+  }
+  if (!pushTask && !agentTask) {
     await new Promise<void>((resolve) => shutdown.signal.addEventListener('abort', () => resolve(), { once: true }));
+  } else {
+    await Promise.all([agentTask, pushTask].filter((task): task is Promise<void> => Boolean(task)));
   }
 } finally {
   await db.$disconnect();

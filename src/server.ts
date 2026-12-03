@@ -5,6 +5,7 @@ import { createConversationReader } from './modules/conversations/prisma-convers
 import { createPrismaContactDirectory } from './modules/conversations/prisma-contact-directory.ts';
 import { createWhatsAppMediaLibrary } from './modules/whatsapp/media-library.ts';
 import { createMediaCachingEventHandler } from './modules/whatsapp/cache-message-media.ts';
+import { createPushDeviceDirectory } from './modules/notifications/push-device-directory.ts';
 import { createRedisWorkerSignal } from './infrastructure/redis-worker-signal.ts';
 import { createPrismaClient } from './infrastructure/prisma.ts';
 import { createMessageRepository } from './modules/conversations/prisma-message-repository.ts';
@@ -20,6 +21,7 @@ const {
   WHATSAPP_MEDIA_DIR: whatsappMediaDirectory,
   REDIS_URL: redisUrl,
   AGENT_QUEUE_ENABLED: agentQueueEnabled,
+  PUSH_NOTIFICATIONS_ENABLED: pushNotificationsEnabled = 'false',
   CRM_ALLOWED_ORIGINS: allowedOrigins = 'capacitor://localhost,https://localhost,http://localhost,http://localhost:5173',
   HOST: host = '127.0.0.1',
   PORT = '3000',
@@ -37,16 +39,22 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 if (!databaseUrl) {
   throw new Error('Set DATABASE_URL');
 }
+if (pushNotificationsEnabled !== 'true' && pushNotificationsEnabled !== 'false') {
+  throw new Error('PUSH_NOTIFICATIONS_ENABLED must be true or false');
+}
 
 const db = createPrismaClient(databaseUrl);
 const reader = createConversationReader(db);
 const contacts = createPrismaContactDirectory(db);
 const media = metaAccessToken ? createWhatsAppMediaLibrary(metaAccessToken, whatsappMediaDirectory || undefined) : undefined;
 const staffAuth = createStaffAuthService(db);
-const agentQueue = agentQueueEnabled === 'true'
-  ? { notify: redisUrl ? createRedisWorkerSignal(redisUrl).notify : undefined }
-  : undefined;
-const save = createMessageRepository(db, agentQueue);
+const pushDevices = createPushDeviceDirectory(db);
+const messageQueues = {
+  agentEnabled: agentQueueEnabled === 'true',
+  notificationsEnabled: pushNotificationsEnabled === 'true',
+  notify: redisUrl ? createRedisWorkerSignal(redisUrl).notify : undefined,
+};
+const save = createMessageRepository(db, messageQueues);
 const handleWebhookEvent = media
   ? createMediaCachingEventHandler(save, media, (context) => console.warn('WhatsApp media cache failed', context))
   : save;
@@ -60,7 +68,8 @@ const app = buildApp({
   appSecret,
   handleEvent: handleWebhookEvent,
 }, true, { reader, contacts, media, token: conversationsToken, auth: staffAuth, send, markRead, agentControl },
-allowedOrigins.split(',').map((origin) => origin.trim()).filter(Boolean));
+allowedOrigins.split(',').map((origin) => origin.trim()).filter(Boolean),
+{ db, auth: staffAuth, devices: pushDevices });
 
 app.addHook('onClose', async () => { await db.$disconnect(); });
 

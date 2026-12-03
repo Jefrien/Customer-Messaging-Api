@@ -6,6 +6,12 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   plugins: {
     PushNotifications: { presentationOptions: ['badge', 'sound', 'alert'] },
+    SystemBars: {
+      insetsHandling: 'css',
+      initialViewportFitValueHint: 'cover',
+      style: 'DARK',
+      hidden: false,
+    },
   },
 };
 

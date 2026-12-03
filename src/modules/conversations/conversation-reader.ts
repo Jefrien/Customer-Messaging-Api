@@ -25,6 +25,7 @@ export interface ConversationSummary {
   peerPhone: string | null;
   peerUserId: string | null;
   latestMessage: ConversationMessage;
+  latestIncomingRowId: bigint | null;
 }
 
 export interface ContactNames {
@@ -46,6 +47,8 @@ export interface ConversationPage {
 export interface ConversationReader {
   latestRowId(): Promise<bigint>;
   list(page: ConversationPage): Promise<ConversationSummary[]>;
+  readStates(identities: ConversationIdentity[]): Promise<Map<string, bigint>>;
+  markRead(identity: ConversationIdentity, wamid: string): Promise<boolean>;
   exists(identity: ConversationIdentity): Promise<boolean>;
   hasIncomingMessage(identity: ConversationIdentity, wamid: string): Promise<boolean>;
   recipientDetails(identity: ConversationIdentity): Promise<{

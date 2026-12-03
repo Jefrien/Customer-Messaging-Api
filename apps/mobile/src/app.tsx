@@ -1,10 +1,46 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Bell, Check, CheckCheck, ChevronLeft, CircleHelp, Menu, MoreHorizontal, Pencil, Search, Send, Settings2, ShieldCheck, Sparkles, UserRound, X } from 'lucide-react';
-import { api, type AgentState, type Conversation, type ConversationMessage } from './lib/api';
+import { Capacitor } from '@capacitor/core';
+import { PushNotifications } from '@capacitor/push-notifications';
+import { Bell, Check, CheckCheck, ChevronLeft, CircleHelp, ClipboardList, Menu, MoreHorizontal, Pencil, Search, Send, Settings2, ShieldCheck, Sparkles, UserRound, X } from 'lucide-react';
+import { api, type AgentState, type Conversation, type ConversationMessage, type CustomerOrder } from './lib/api';
 import { clearSession, readSession, writeSession } from './lib/session';
 import { Button } from './components/ui/button';
 
 type StaffUser = { id: string; email: string; role: 'ADMIN' };
+type WorkspaceView = 'inbox' | 'orders';
+
+function orderDate(value: string) {
+  return new Date(value).toLocaleString('es-GT', { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+function OrdersView({ view, orders, loading, registeringOrderId, onViewChange, onRegister }: {
+  view: 'pending' | 'registered';
+  orders: CustomerOrder[];
+  loading: boolean;
+  registeringOrderId: string | null;
+  onViewChange: (view: 'pending' | 'registered') => void;
+  onRegister: (order: CustomerOrder) => void;
+}) {
+  return <div className="orders-view">
+    <header className="orders-header"><div><span className="eyebrow">GESTIÓN DE PEDIDOS</span><h1>Pedidos</h1><p>Revisa los pedidos preparados por el agente y lleva el control de los registrados.</p></div></header>
+    <div className="orders-tabs" role="tablist" aria-label="Estado de pedidos">
+      <button className={view === 'pending' ? 'active' : ''} onClick={() => onViewChange('pending')}>Pendientes</button>
+      <button className={view === 'registered' ? 'active' : ''} onClick={() => onViewChange('registered')}>Registrados</button>
+    </div>
+    <div className="orders-list">
+      {loading ? <div className="orders-empty">Cargando pedidos…</div> : orders.length === 0
+        ? <div className="orders-empty"><ClipboardList size={25}/><strong>{view === 'pending' ? 'No hay pedidos pendientes' : 'Aún no hay pedidos registrados'}</strong><span>Los pedidos nuevos aparecerán aquí.</span></div>
+        : orders.map((order) => <article className="order-card" key={order.id}>
+          <header><div><span className="order-ref">{order.reference}</span><h2>{order.customerName}</h2><span className="order-phone">{order.peerPhone || 'Sin número de teléfono'}</span></div><span className={`order-status ${view}`}>{view === 'pending' ? 'Pendiente' : 'Registrado'}</span></header>
+          <div className="order-summary"><span>{orderDate(order.requestedAt)}</span><span>{order.fulfillment === 'delivery' ? 'Entrega' : 'Recoger en local'}</span></div>
+          <ul>{order.items.map((item) => <li key={item.id}><span><b>{item.quantity}×</b> {item.name}</span><strong>Q{item.lineTotal.toFixed(2)}</strong></li>)}</ul>
+          {order.deliveryAddress && <p className="order-note"><b>Dirección:</b> {order.deliveryAddress}</p>}
+          {order.customerNotes && <p className="order-note"><b>Notas:</b> {order.customerNotes}</p>}
+          <footer><span>{order.paymentStatus === 'PENDING' ? 'Pago pendiente' : order.paymentStatus === 'VERIFIED' ? 'Pago verificado' : 'Pago opcional'} · <b>Total Q{order.total.toFixed(2)}</b></span>{view === 'pending' && <button disabled={registeringOrderId === order.id} onClick={() => onRegister(order)}>{registeringOrderId === order.id ? 'Guardando…' : 'Pedido registrado'}</button>}</footer>
+        </article>)}
+    </div>
+  </div>;
+}
 
 function messageText(message: ConversationMessage | Conversation['latestMessage']) {
   const payload = message.payload as Record<string, unknown>;
@@ -143,6 +179,7 @@ function Login({ onLogin }: { onLogin: (user: StaffUser, token: string) => void 
 }
 
 export function App() {
+  const [workspaceView, setWorkspaceView] = useState<WorkspaceView>('inbox');
   const [user, setUser] = useState<StaffUser | null>(null);
   const [ready, setReady] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -161,6 +198,13 @@ export function App() {
   const [nameEditorOpen, setNameEditorOpen] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [savingName, setSavingName] = useState(false);
+  const [orderView, setOrderView] = useState<'pending' | 'registered'>('pending');
+  const [orders, setOrders] = useState<CustomerOrder[]>([]);
+  const [loadingOrders, setLoadingOrders] = useState(false);
+  const [registeringOrderId, setRegisteringOrderId] = useState<string | null>(null);
+  const [pushState, setPushState] = useState<'unavailable' | 'inactive' | 'registering' | 'enabled' | 'denied' | 'failed'>('inactive');
+  const lastReadWamid = useRef(new Map<string, string>());
+  const pushToken = useRef<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
   const selected = conversations.find((item) => item.id === selectedId) ?? null;
@@ -176,20 +220,32 @@ export function App() {
     setConversations(result.items);
   }, []);
 
+  const loadOrders = useCallback(async (view = orderView) => {
+    setLoadingOrders(true);
+    try { setOrders((await api.orders(view)).items); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudieron cargar los pedidos'); }
+    finally { setLoadingOrders(false); }
+  }, [orderView]);
+
   const loadDetail = useCallback(async (id: string, showSpinner = false) => {
     if (showSpinner) setLoadingMessages(true);
     try {
       const [page, status] = await Promise.all([api.messages(id), api.agent(id).catch(() => null)]);
       setMessages([...page.items].reverse());
       setAgentState(status);
-      const latestIncoming = [...page.items].find((item) => item.origin === 'CUSTOMER');
-      if (latestIncoming) void api.markRead(id, latestIncoming.wamid).catch(() => undefined);
+      const latestIncoming = page.items.find((item) => item.origin === 'CUSTOMER');
+      if (latestIncoming && lastReadWamid.current.get(id) !== latestIncoming.wamid) {
+        void api.markRead(id, latestIncoming.wamid).then(() => {
+          lastReadWamid.current.set(id, latestIncoming.wamid);
+          return loadConversations();
+        }).catch(() => undefined);
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'No se pudo cargar el chat');
     } finally {
       if (showSpinner) setLoadingMessages(false);
     }
-  }, []);
+  }, [loadConversations]);
 
   useEffect(() => {
     void (async () => {
@@ -219,6 +275,50 @@ export function App() {
     const timer = window.setInterval(() => { void loadDetail(selectedId); }, 5000);
     return () => window.clearInterval(timer);
   }, [selectedId, user, loadDetail]);
+
+  useEffect(() => {
+    if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') setPushState('inactive');
+    else setPushState('unavailable');
+  }, []);
+
+  useEffect(() => {
+    if (workspaceView === 'orders' && user) void loadOrders();
+  }, [workspaceView, orderView, user, loadOrders]);
+
+  useEffect(() => {
+    if (!user || !Capacitor.isNativePlatform()) return;
+    let active = true;
+    const registration = PushNotifications.addListener('registration', ({ value }) => {
+      if (!active) return;
+      pushToken.current = value;
+      void api.registerPushDevice(value, Capacitor.getPlatform() === 'ios' ? 'IOS' : 'ANDROID')
+        .then(() => setPushState('enabled'))
+        .catch(() => setPushState('failed'));
+    });
+    const registrationError = PushNotifications.addListener('registrationError', () => {
+      if (active) setPushState('failed');
+    });
+    const received = PushNotifications.addListener('pushNotificationReceived', () => {
+      void loadConversations();
+    });
+    const action = PushNotifications.addListener('pushNotificationActionPerformed', async ({ notification }) => {
+      const conversationId = notification.data?.conversationId;
+      if (typeof conversationId !== 'string') return;
+      setWorkspaceView('inbox');
+      try {
+        const result = await api.conversations();
+        setConversations(result.items);
+        if (result.items.some((item) => item.id === conversationId)) setSelectedId(conversationId);
+      } catch { setError('No se pudo abrir la conversación desde la notificación'); }
+    });
+    void PushNotifications.checkPermissions().then((permission) => {
+      if (active && permission.receive === 'granted') void PushNotifications.register();
+    }).catch(() => undefined);
+    return () => {
+      active = false;
+      void Promise.all([registration, registrationError, received, action].map(async (listener) => (await listener).remove()));
+    };
+  }, [user, loadConversations]);
 
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, selectedId]);
   useEffect(() => {
@@ -287,6 +387,10 @@ export function App() {
   }
 
   async function logout() {
+    if (pushToken.current) {
+      try { await api.removePushDevice(pushToken.current); } catch { /* Device cleanup can be retried after the next login. */ }
+      pushToken.current = null;
+    }
     try { await api.logout(); } catch { /* The server session may already have expired. */ }
     await clearSession();
     setUser(null);
@@ -294,16 +398,44 @@ export function App() {
     setSelectedId(null);
   }
 
+  async function enablePushNotifications() {
+    if (pushState === 'unavailable') return;
+    setPushState('registering');
+    try {
+      if (!Capacitor.isNativePlatform()) throw new Error('Push notifications require the mobile app');
+      const permission = await PushNotifications.checkPermissions();
+      const result = permission.receive === 'granted' ? permission : await PushNotifications.requestPermissions();
+      if (result.receive !== 'granted') {
+        setPushState('denied');
+        return;
+      }
+      await PushNotifications.register();
+    } catch {
+      setPushState('failed');
+    }
+  }
+
+  async function registerOrder(order: CustomerOrder) {
+    setRegisteringOrderId(order.id);
+    try {
+      await api.registerOrder(order.id);
+      setNotice('Pedido movido a Registrados');
+      await loadOrders(orderView);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo actualizar el pedido'); }
+    finally { setRegisteringOrderId(null); }
+  }
+
   if (!ready) return <div className="boot-screen"><div className="brand-mark"><span>dt</span><i /></div><span>Preparando tu bandeja</span></div>;
   if (!user) return <Login onLogin={(nextUser) => setUser(nextUser)} />;
 
-  return <main className={`app-shell ${selectedId ? 'chat-open' : ''}`}>
+  return <main className={`app-shell ${selectedId && workspaceView === 'inbox' ? 'chat-open' : ''} ${workspaceView === 'orders' ? 'orders-open' : ''}`}>
     <aside className="sidebar">
       <header className="sidebar-head">
         <div className="brand-lockup"><div className="brand-mark"><span>dt</span><i /></div><div><strong>dulce<span>·</span>CRM</strong><small>Customer Messaging</small></div></div>
         <Button variant="ghost" size="icon" aria-label="Administración" onClick={() => setShowAdmin((value) => !value)}><Settings2 size={19} /></Button>
       </header>
       <div className="inbox-title"><div><span className="eyebrow">TU EQUIPO</span><h1>Bandeja</h1></div><div className="online-badge"><i /> En línea</div></div>
+      <div className="workspace-switch"><button className={workspaceView === 'inbox' ? 'active' : ''} onClick={() => setWorkspaceView('inbox')}><Menu size={15}/> Bandeja</button><button className={workspaceView === 'orders' ? 'active' : ''} onClick={() => { setSelectedId(null); setWorkspaceView('orders'); }}><ClipboardList size={15}/> Pedidos</button></div>
       <div className="search-box"><Search size={17} /><input placeholder="Buscar conversaciones" value={search} onChange={(event) => setSearch(event.target.value)} /><kbd>⌘ K</kbd></div>
       <div className="filter-tabs" role="tablist" aria-label="Filtro de conversación">
         <button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>Todos <b>{conversations.length}</b></button>
@@ -317,7 +449,7 @@ export function App() {
           const active = selectedId === item.id;
           return <button key={item.id} className={`conversation-row ${active ? 'selected' : ''}`} onClick={() => { setSelectedId(item.id); setError(''); }}>
             <div className={`avatar avatar-${index % 5}`}>{initials(name)}<i className="avatar-presence" /></div>
-            <div className="row-content"><div className="row-title"><strong>{name}</strong><time>{formatTime(item.latestMessage.sentAt ?? item.latestMessage.receivedAt)}</time></div><div className="row-preview"><span>{messageText(item.latestMessage)}</span>{item.latestMessage.origin === 'CUSTOMER' && <i className="unread-dot" />}</div><div className="row-meta"><span className={`origin-tag ${item.agentStatus?.status === 'paused' ? '' : 'incoming'}`}>{item.agentStatus?.status === 'paused' ? 'EQUIPO' : 'AGENTE'}</span><span>{item.latestMessage.type}</span></div></div>
+            <div className="row-content"><div className="row-title"><strong>{name}</strong><time>{formatTime(item.latestMessage.sentAt ?? item.latestMessage.receivedAt)}</time></div><div className="row-preview"><span>{messageText(item.latestMessage)}</span>{item.unread && <i className="unread-dot" />}</div><div className="row-meta"><span className={`origin-tag ${item.agentStatus?.status === 'paused' ? '' : 'incoming'}`}>{item.agentStatus?.status === 'paused' ? 'EQUIPO' : 'AGENTE'}</span><span>{item.latestMessage.type}</span></div></div>
           </button>;
         })}
       </div>
@@ -325,7 +457,7 @@ export function App() {
     </aside>
 
     <section className="chat-panel">
-      {!selected ? <div className="welcome-panel"><div className="welcome-art"><div className="art-orbit orbit-one"/><div className="art-orbit orbit-two"/><div className="art-center"><span>dt</span><Sparkles size={22}/></div><div className="art-bubble bubble-one">Hola ✨</div><div className="art-bubble bubble-two"><CheckCheck size={15}/> Entregado</div></div><p className="eyebrow">ATENCIÓN CON CARIÑO</p><h2>Tus conversaciones,<br/><em>listas para continuar.</em></h2><p>Selecciona un chat de la bandeja y sigue la conversación desde aquí.</p><div className="welcome-stats"><div><strong>{conversations.length}</strong><span>conversaciones</span></div><i/><div><strong>{conversations.filter((item) => item.latestMessage.origin === 'CUSTOMER').length}</strong><span>por atender</span></div></div></div> : <>
+      {workspaceView === 'orders' ? <OrdersView view={orderView} orders={orders} loading={loadingOrders} registeringOrderId={registeringOrderId} onViewChange={(view) => setOrderView(view)} onRegister={(order) => void registerOrder(order)} /> : !selected ? <div className="welcome-panel"><div className="welcome-art"><div className="art-orbit orbit-one"/><div className="art-orbit orbit-two"/><div className="art-center"><span>dt</span><Sparkles size={22}/></div><div className="art-bubble bubble-one">Hola ✨</div><div className="art-bubble bubble-two"><CheckCheck size={15}/> Entregado</div></div><p className="eyebrow">ATENCIÓN CON CARIÑO</p><h2>Tus conversaciones,<br/><em>listas para continuar.</em></h2><p>Selecciona un chat de la bandeja y sigue la conversación desde aquí.</p><div className="welcome-stats"><div><strong>{conversations.length}</strong><span>conversaciones</span></div><i/><div><strong>{conversations.filter((item) => item.unread).length}</strong><span>por atender</span></div></div></div> : <>
         <header className="chat-header">
           <Button variant="ghost" size="icon" className="back-button" aria-label="Volver a la bandeja" onClick={() => setSelectedId(null)}><ChevronLeft size={22}/></Button>
           <div className="avatar avatar-chat">{initials(selected.displayName || selected.peerPhone || selected.peerUserId || 'C')}</div>
@@ -341,11 +473,11 @@ export function App() {
       </>}
     </section>
 
-    {showAdmin && <div className="drawer-backdrop" onClick={() => setShowAdmin(false)}><aside className="admin-drawer" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">ESPACIO DE TRABAJO</span><h2>Administración</h2></div><Button variant="ghost" size="icon" onClick={() => setShowAdmin(false)} aria-label="Cerrar"><X size={19}/></Button></header><div className="admin-user"><div className="user-avatar large-user">{initials(user.email)}</div><div><strong>{user.email}</strong><span>Administrador</span></div></div><div className="setting-card"><div className="setting-icon"><ShieldCheck size={18}/></div><div><strong>Cuenta protegida</strong><span>Sesión individual de administrador</span></div><Check size={16}/></div><div className="setting-card"><div className="setting-icon violet"><Bell size={18}/></div><div><strong>Notificaciones push</strong><span>Falta conectar Firebase y el envío en servidor</span></div><span className="coming-soon">PRONTO</span></div><div className="drawer-divider"/><button className="drawer-logout" onClick={() => void logout()}><UserRound size={17}/> Cerrar sesión</button><p className="drawer-version">CUSTOMER MESSAGING <span>·</span> ADMIN</p></aside></div>}
+    {showAdmin && <div className="drawer-backdrop" onClick={() => setShowAdmin(false)}><aside className="admin-drawer" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">ESPACIO DE TRABAJO</span><h2>Administración</h2></div><Button variant="ghost" size="icon" onClick={() => setShowAdmin(false)} aria-label="Cerrar"><X size={19}/></Button></header><div className="admin-user"><div className="user-avatar large-user">{initials(user.email)}</div><div><strong>{user.email}</strong><span>Administrador</span></div></div><div className="setting-card"><div className="setting-icon"><ShieldCheck size={18}/></div><div><strong>Cuenta protegida</strong><span>Sesión individual de administrador</span></div><Check size={16}/></div><div className="setting-card"><div className="setting-icon violet"><Bell size={18}/></div><div><strong>Notificaciones push</strong><span>{pushState === 'enabled' ? 'Notificaciones activadas en este dispositivo' : pushState === 'unavailable' ? 'Disponible en la app Android' : pushState === 'denied' ? 'Permiso denegado en los ajustes del dispositivo' : pushState === 'failed' ? 'No se pudo activar. Revisa la configuración de Firebase.' : 'Recibe avisos de nuevos mensajes en este dispositivo.'}</span></div>{pushState === 'enabled' ? <Check size={16}/> : <button className="push-enable" onClick={() => void enablePushNotifications()} disabled={pushState === 'unavailable' || pushState === 'registering'}>{pushState === 'registering' ? 'Activando…' : pushState === 'unavailable' ? 'Android' : 'Activar'}</button>}</div><div className="drawer-divider"/><button className="drawer-logout" onClick={() => void logout()}><UserRound size={17}/> Cerrar sesión</button><p className="drawer-version">CUSTOMER MESSAGING <span>·</span> ADMIN</p></aside></div>}
 
     {nameEditorOpen && selected && <div className="drawer-backdrop name-editor-backdrop" onClick={() => setNameEditorOpen(false)}><section className="name-dialog" role="dialog" aria-modal="true" aria-labelledby="name-dialog-title" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">CONTACTO</span><h2 id="name-dialog-title">Editar nombre</h2></div><Button variant="ghost" size="icon" onClick={() => setNameEditorOpen(false)} aria-label="Cerrar"><X size={19}/></Button></header><p>El cambio será visible para todos tus administradores.</p><form onSubmit={(event) => void saveContactName(event)}><label>Nombre visible<input autoFocus maxLength={160} value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} placeholder={selected.metaName || selected.peerPhone || selected.peerUserId || 'Nombre del contacto'} /></label><small>{selected.metaName ? `Nombre de WhatsApp: ${selected.metaName}` : 'Meta no envió un nombre de perfil.'} Deja el campo vacío para volver al nombre de WhatsApp o número.</small><div className="name-dialog-actions"><Button variant="ghost" type="button" onClick={() => setNameEditorOpen(false)}>Cancelar</Button><Button disabled={savingName}>{savingName ? 'Guardando…' : 'Guardar nombre'}</Button></div></form></section></div>}
 
     {(error || notice) && <div className={`toast ${error ? 'toast-error' : ''}`} role="status"><span>{error || notice}</span><button onClick={() => { setError(''); setNotice(''); }} aria-label="Cerrar"><X size={16}/></button></div>}
-    <nav className="mobile-nav"><button className="active"><Menu size={18}/>Bandeja</button><button onClick={() => setShowAdmin(true)}><Settings2 size={18}/>Ajustes</button><div className="mobile-user">{initials(user.email)}</div></nav>
+    <nav className="mobile-nav"><button className={workspaceView === 'inbox' ? 'active' : ''} onClick={() => { setSelectedId(null); setWorkspaceView('inbox'); }}><Menu size={18}/>Bandeja</button><button className={workspaceView === 'orders' ? 'active' : ''} onClick={() => { setSelectedId(null); setWorkspaceView('orders'); }}><ClipboardList size={18}/>Pedidos</button><button onClick={() => setShowAdmin(true)}><Settings2 size={18}/>Ajustes</button><div className="mobile-user">{initials(user.email)}</div></nav>
   </main>;
 }

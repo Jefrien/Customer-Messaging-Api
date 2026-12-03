@@ -5,11 +5,13 @@ import { readAgentControl, recordOperatorTakeover } from '../agent/conversation-
 import { conversationKey, lockConversation, resolveConversationIdentity } from './conversation-scope.ts';
 import type { HandleConversationEvent } from './conversation-event.ts';
 
-interface AgentQueueOptions {
+interface MessageQueueOptions {
+  agentEnabled?: boolean;
+  notificationsEnabled?: boolean;
   notify?: () => void;
 }
 
-export function createMessageRepository(db: PrismaClient, agentQueue?: AgentQueueOptions): HandleConversationEvent {
+export function createMessageRepository(db: PrismaClient, queues?: MessageQueueOptions): HandleConversationEvent {
   return async (event) => {
     try {
       switch (event.kind) {
@@ -35,18 +37,25 @@ export function createMessageRepository(db: PrismaClient, agentQueue?: AgentQueu
                 });
               }
               const control = incoming ? await readAgentControl(tx, threadKey) : null;
-              const queueMessage = Boolean(agentQueue && incoming && !control?.pausedAt);
+              const queueAgent = Boolean(queues?.agentEnabled && incoming && !control?.pausedAt);
+              const queuePush = Boolean(queues?.notificationsEnabled && incoming);
               const { receivedAt } = await tx.whatsAppMessage.create({
-                data: { ...data, wamid, sentAt, agentJob: queueMessage ? { create: { threadKey } } : undefined },
+                data: {
+                  ...data,
+                  wamid,
+                  sentAt,
+                  agentJob: queueAgent ? { create: { threadKey } } : undefined,
+                  pushNotificationJob: queuePush ? { create: {} } : undefined,
+                },
                 select: { receivedAt: true },
               });
               if (!incoming) {
                 await recordOperatorTakeover(tx, threadKey, sentAt, receivedAt);
               }
-              return queueMessage;
+              return queueAgent || queuePush;
             });
             if (queued) {
-              agentQueue?.notify?.();
+              queues?.notify?.();
             }
           } else {
             await db.whatsAppMessage.create({ data: { ...data, wamid, sentAt } });

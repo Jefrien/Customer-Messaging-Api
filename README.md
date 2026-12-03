@@ -98,7 +98,16 @@ npm run cap:sync
 npm run android:open
 ```
 
-El primer build funcional incluye bandeja, búsqueda, historial, envío de texto (que toma el control del agente), pausa/reactivación y reset de contexto. El proyecto ya declara el plugin de notificaciones de Capacitor, pero la entrega de push aún necesita crear el proyecto Firebase, agregar `google-services.json` y conectar el registro del dispositivo y el envío desde el servidor. La tarjeta de ajustes muestra ese estado como pendiente.
+La app incluye bandeja de conversaciones y una sección **Pedidos** con listas de pendientes y registrados. Al tocar **Pedido registrado**, el pedido se conserva en MySQL y aparece en **Registrados**. Al abrir una conversación, se marca como leída para todos los administradores.
+
+#### Notificaciones push para Android
+
+1. Crea un proyecto Firebase, registra la app Android con el `appId` de arriba y coloca el archivo `google-services.json` en `apps/mobile/android/app/`. Ese archivo está ignorado por Git.
+2. Crea una cuenta de servicio con permiso para enviar mensajes de Firebase Cloud Messaging. Guarda su JSON fuera del repositorio, por ejemplo en `/home/usuario/firebase-service-account.json`.
+3. En el `.env` del VPS configura `PUSH_NOTIFICATIONS_ENABLED=true` y `FIREBASE_SERVICE_ACCOUNT_PATH=/ruta/absoluta/firebase-service-account.json`.
+4. Despliega y reinicia API y worker. Cada administrador activa las notificaciones desde **Ajustes** en su dispositivo Android. Al abrir un aviso, la app abre la conversación correspondiente.
+
+La app Android debe volver a compilarse y distribuirse después de agregar `google-services.json`. No guardes el JSON de la cuenta de servicio en el repositorio ni dentro del APK.
 
 ### Imágenes y audios
 

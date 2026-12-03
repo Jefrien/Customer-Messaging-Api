@@ -1,6 +1,6 @@
 import { Prisma } from '../../generated/prisma/client.ts';
 import type { PrismaClient } from '../../generated/prisma/client.ts';
-import { conversationFilter, resolveConversationIdentity } from './conversation-scope.ts';
+import { conversationFilter, conversationKey, resolveConversationIdentity } from './conversation-scope.ts';
 import type { ConversationMessageWithStatus, ConversationReader } from './conversation-reader.ts';
 
 const messageFields = {
@@ -20,10 +20,37 @@ export function createConversationReader(db: PrismaClient): ConversationReader {
       return result._max.rowId ?? 0n;
     },
 
+    async readStates(identities) {
+      if (identities.length === 0) return new Map();
+      const rows = await db.conversationReadState.findMany({
+        where: { threadKey: { in: identities.map(conversationKey) } },
+        select: { threadKey: true, readThroughRowId: true },
+      });
+      return new Map(rows.map(({ threadKey, readThroughRowId }) => [threadKey, readThroughRowId]));
+    },
+
+    async markRead(identity, wamid) {
+      const message = await db.whatsAppMessage.findFirst({
+        where: { ...conversationFilter(identity), origin: 'CUSTOMER', wamid },
+        select: { rowId: true },
+      });
+      if (!message) return false;
+      const threadKey = conversationKey(identity);
+      await db.$executeRaw`
+        INSERT INTO ConversationReadState (threadKey, readThroughRowId, updatedAt)
+        VALUES (${threadKey}, ${message.rowId}, CURRENT_TIMESTAMP(3))
+        ON DUPLICATE KEY UPDATE
+          readThroughRowId = GREATEST(readThroughRowId, VALUES(readThroughRowId)),
+          updatedAt = CURRENT_TIMESTAMP(3)
+      `;
+      return true;
+    },
+
     async list({ snapshot, before, limit }) {
       const beforeClause = before === undefined ? Prisma.empty : Prisma.sql`HAVING MAX(rowId) < ${before}`;
-      const latest = await db.$queryRaw<{ rowId: bigint }[]>`
-        SELECT MAX(rowId) AS rowId
+      const latest = await db.$queryRaw<{ rowId: bigint; latestIncomingRowId: bigint | null }[]>`
+        SELECT MAX(rowId) AS rowId,
+               MAX(CASE WHEN origin = 'CUSTOMER' THEN rowId ELSE NULL END) AS latestIncomingRowId
         FROM WhatsAppMessage
         WHERE rowId <= ${snapshot} AND (peerUserId IS NOT NULL OR peerPhone IS NOT NULL)
         GROUP BY accountId, phoneNumberId, peerUserId, CASE WHEN peerUserId IS NULL THEN peerPhone END
@@ -31,6 +58,7 @@ export function createConversationReader(db: PrismaClient): ConversationReader {
         ORDER BY rowId DESC
         LIMIT ${limit}
       `;
+      const incomingRows = new Map(latest.map(({ rowId, latestIncomingRowId }) => [rowId, latestIncomingRowId]));
       const rows = await db.whatsAppMessage.findMany({
         where: { rowId: { in: latest.map(({ rowId }) => rowId) } },
         orderBy: { rowId: 'desc' },
@@ -39,7 +67,7 @@ export function createConversationReader(db: PrismaClient): ConversationReader {
 
       return rows.flatMap(({ accountId, phoneNumberId, peerUserId, peerPhone, ...latestMessage }) => {
         const identity = resolveConversationIdentity({ accountId, phoneNumberId, peerUserId, peerPhone });
-        return identity ? [{ identity, peerPhone, peerUserId, latestMessage }] : [];
+        return identity ? [{ identity, peerPhone, peerUserId, latestIncomingRowId: incomingRows.get(latestMessage.rowId) ?? null, latestMessage }] : [];
       });
     },
 

@@ -23,6 +23,7 @@ export interface Conversation {
   metaName: string | null;
   customName: string | null;
   displayName: string;
+  unread: boolean;
   latestMessage: Omit<ConversationMessage, 'deliveryStatus'>;
   agentStatus: AgentState | null;
 }
@@ -31,6 +32,24 @@ export interface AgentState {
   pausedAt: string | null;
   resumedAt: string | null;
   contextResetAfterRowId: string | null;
+}
+
+export interface CustomerOrder {
+  id: string;
+  reference: string;
+  customerName: string;
+  peerPhone: string | null;
+  requestedAt: string;
+  fulfillment: string;
+  deliveryAddress: string | null;
+  subtotal: number;
+  total: number;
+  customerNotes: string | null;
+  status: string;
+  paymentStatus: string;
+  registeredAt: string | null;
+  createdAt: string;
+  items: Array<{ id: string; name: string; quantity: number; unitPrice: number; lineTotal: number; options: unknown }>;
 }
 
 async function request<T>(path: string, init: RequestInit = {}, token?: string): Promise<T> {
@@ -79,7 +98,15 @@ export const api = {
   setContactName: (id: string, name: string | null) => request<{ metaName: string | null; customName: string | null; displayName: string }>(
     `/conversations/${encodeURIComponent(id)}/contact`, { method: 'PATCH', body: JSON.stringify({ name }) },
   ),
-  markRead: (id: string, wamid: string) => request<{ wamid: string; status: string }>(
+  markRead: (id: string, wamid: string) => request<{ wamid: string; status: string; metaConfirmed: boolean }>(
     `/conversations/${encodeURIComponent(id)}/read`, { method: 'POST', body: JSON.stringify({ wamid }) },
   ),
+  orders: (view: 'pending' | 'registered') => request<{ items: CustomerOrder[] }>(`/orders?view=${view}`),
+  registerOrder: (id: string) => request<CustomerOrder>(`/orders/${encodeURIComponent(id)}/register`, { method: 'PATCH' }),
+  registerPushDevice: (token: string, platform: 'ANDROID' | 'IOS') => request<void>('/notifications/devices', {
+    method: 'POST', body: JSON.stringify({ token, platform }),
+  }),
+  removePushDevice: (token: string) => request<void>('/notifications/devices', {
+    method: 'DELETE', body: JSON.stringify({ token }),
+  }),
 };

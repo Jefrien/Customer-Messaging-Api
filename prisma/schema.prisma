@@ -32,6 +32,7 @@ model WhatsAppMessage {
   agentJob         AgentJob?
   agentReply       AgentReply?
   agentToolExecution AgentToolExecution?
+  pushNotificationJob PushNotificationJob?
 
   @@unique([accountId, phoneNumberId, wamid], map: "wa_message_identity")
   @@index([accountId, phoneNumberId, peerUserId, sentAt], map: "wa_message_peer")
@@ -51,6 +52,12 @@ model WhatsAppContact {
 
   @@index([accountId, phoneNumberId, peerPhone], map: "wa_contact_phone")
   @@index([accountId, phoneNumberId, peerUserId], map: "wa_contact_user")
+}
+
+model ConversationReadState {
+  threadKey        String   @id @db.Char(64)
+  readThroughRowId BigInt   @default(0)
+  updatedAt        DateTime @updatedAt
 }
 
 model WhatsAppMessageStatus {
@@ -212,11 +219,13 @@ model CustomerOrder {
   subtotal        Int
   total           Int
   customerNotes   String?                    @db.Text
+  registeredAt    DateTime?
   createdAt       DateTime                   @default(now())
   items           CustomerOrderItem[]
 
   @@index([threadKey, createdAt], map: "customer_order_thread")
   @@index([status, requestedAt], map: "customer_order_status_date")
+  @@index([registeredAt, createdAt], map: "customer_order_registered")
 }
 
 model CustomerOrderItem {
@@ -241,6 +250,7 @@ model StaffUser {
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
   sessions     StaffSession[]
+  pushDevices  StaffPushDevice[]
 }
 
 model StaffSession {
@@ -253,4 +263,36 @@ model StaffSession {
   createdAt DateTime  @default(now())
 
   @@index([userId, expiresAt], map: "staff_session_user_expiry")
+}
+
+enum PushDevicePlatform {
+  ANDROID
+  IOS
+}
+
+model StaffPushDevice {
+  id         String             @id @default(uuid()) @db.Char(36)
+  userId     String             @db.Char(36)
+  user       StaffUser          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash  String             @unique @db.Char(64)
+  token      String             @db.Text
+  platform   PushDevicePlatform
+  lastSeenAt DateTime           @default(now())
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+
+  @@index([userId, lastSeenAt], map: "staff_push_user_seen")
+}
+
+model PushNotificationJob {
+  messageRowId BigInt          @id
+  message      WhatsAppMessage @relation(fields: [messageRowId], references: [rowId], onDelete: Cascade)
+  availableAt  DateTime        @default(now())
+  attempts     Int             @default(0)
+  leaseToken   String?         @db.Char(36)
+  finishedAt   DateTime?
+  failedAt     DateTime?
+  createdAt    DateTime        @default(now())
+
+  @@index([finishedAt, failedAt, availableAt, messageRowId], map: "push_job_ready")
 }

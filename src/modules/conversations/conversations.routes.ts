@@ -153,12 +153,13 @@ export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> =
     const snapshot = page?.snapshot ?? await reader.latestRowId();
     const rows = await reader.list({ snapshot, before: page?.before, limit: size + 1 });
     const items = rows.slice(0, size);
-    const [agentStates, contactNames] = await Promise.all([
+    const [agentStates, contactNames, readStates] = await Promise.all([
       agentControl ? agentControl.list(items.map((item) => item.identity)) : [],
       contacts ? contacts.getMany(items.map((item) => item.identity)) : new Map<string, ContactNames>(),
+      reader.readStates(items.map((item) => item.identity)),
     ]);
     return {
-      items: items.map(({ identity, latestMessage, ...peer }, index) => {
+      items: items.map(({ identity, latestMessage, latestIncomingRowId, ...peer }, index) => {
         const names = contactNames.get(conversationKey(identity));
         return {
           id: conversationId(identity),
@@ -168,6 +169,7 @@ export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> =
           metaName: names?.metaName ?? null,
           customName: names?.customName ?? null,
           displayName: contactDisplayName(names, peer.peerPhone || peer.peerUserId),
+          unread: latestIncomingRowId !== null && latestIncomingRowId > (readStates.get(conversationKey(identity)) ?? 0n),
           latestMessage: serializeMessage(latestMessage),
           agentStatus: agentControl ? serializeAgentControl(agentStates[index] ?? { pausedAt: null, resumedAt: null }) : null,
         };
@@ -365,22 +367,18 @@ export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> =
       },
     },
     async (request, reply) => {
-      if (!markRead) {
-        return reply.code(503).send({ message: 'WhatsApp read receipts are not configured' });
-      }
-
       const identity = parseConversationId(request.params.id);
       const { wamid, typing = false } = request.body;
-      if (!identity || !await reader.hasIncomingMessage(identity, wamid)) {
+      if (!identity || !await reader.markRead(identity, wamid)) {
         return reply.code(404).send({ message: 'Incoming message not found in this conversation' });
       }
 
-      if (!await markRead(identity.phoneNumberId, wamid, typing)) {
+      const metaConfirmed = markRead ? await markRead(identity.phoneNumberId, wamid, typing) : false;
+      if (markRead && !metaConfirmed) {
         request.log.warn({ wamid, typing }, 'WhatsApp did not confirm the read receipt');
-        return reply.code(502).send({ message: 'WhatsApp did not confirm the read receipt' });
       }
 
-      return { wamid, status: 'read', typing };
+      return { wamid, status: 'read', typing, metaConfirmed };
     },
   );
 

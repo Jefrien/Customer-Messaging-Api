@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Customer Messaging</string>
+    <string name="title_activity_main">Customer Messaging</string>
+    <string name="package_name">gt.dulcetentacion.customercrm</string>
+    <string name="custom_url_scheme">gt.dulcetentacion.customercrm</string>
+</resources>
