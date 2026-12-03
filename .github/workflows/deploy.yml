@@ -77,11 +77,13 @@ jobs:
           release=".cloudpanel-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           site_path="$(printf '%s' "${SSH_PATH%/}" | base64 -w0)"
 
-          rsync --archive --delay-updates --secluded-args --mkpath \
-            -e 'sshpass -e ssh -p 22 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15' \
+          timeout 10m rsync --archive --delay-updates --secluded-args --mkpath \
+            --compress --info=progress2 --stats --timeout=120 \
+            -e 'sshpass -e ssh -p 22 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3' \
             -- dist/ "$SSH_USER@$host:${SSH_PATH%/}/$release/"
 
-          sshpass -e ssh -p 22 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
+          timeout 10m sshpass -e ssh -p 22 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
+            -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
             -l "$SSH_USER" -- "$SSH_HOST" "bash -s -- '$site_path' '$release'" <<'REMOTE'
           set -euo pipefail
           site_path="$(printf '%s' "$1" | base64 -d)"
@@ -92,10 +94,10 @@ jobs:
           trap 'rm -rf -- "$release"' EXIT
 
           echo "Applying Prisma migrations"
-          "./$release/node_modules/.bin/prisma" migrate deploy --config "./$release/prisma.config.ts"
+          timeout 180s "./$release/node_modules/.bin/prisma" migrate deploy --config "./$release/prisma.config.ts"
 
           echo "Publishing build"
-          rsync --archive --delay-updates -- "$release/" dist/
+          rsync --archive --delay-updates --info=progress2 --timeout=120 -- "$release/" dist/
           pm2 restart customer-messaging-api
           if pm2 describe customer-messaging-worker >/dev/null 2>&1; then
             pm2 restart customer-messaging-worker
