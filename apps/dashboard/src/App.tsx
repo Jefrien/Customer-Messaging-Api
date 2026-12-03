@@ -565,7 +565,7 @@ export function App() {
     event.preventDefault();
     const content = adminMessageDraft.trim();
     if (!content || adminAssistantBusy) return;
-    const nextMessages = [...adminMessages, { role: 'user' as const, content }];
+    const nextMessages = [...adminMessages, { role: 'user' as const, content }].slice(-20);
     const generation = adminChatGeneration.current;
     setAdminMessages(nextMessages);
     setAdminMessageDraft('');
