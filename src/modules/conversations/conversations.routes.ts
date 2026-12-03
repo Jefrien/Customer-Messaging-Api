@@ -45,9 +45,10 @@ function serializeMessage<Message extends ConversationMessage>({ rowId: _rowId, 
 
 function serializeAgentControl(control: ConversationAgentControl) {
   return {
-    status: control.pausedAt ? 'paused' : 'enabled',
+    status: control.permanentlyDisabledAt ? 'disabled' : control.pausedAt ? 'paused' : 'enabled',
     pausedAt: control.pausedAt,
     resumedAt: control.resumedAt,
+    permanentlyDisabledAt: control.permanentlyDisabledAt ?? null,
     contextResetAfterRowId: control.contextResetAfterRowId?.toString() ?? null,
     isResponding: control.isResponding ?? false,
   };
@@ -415,6 +416,30 @@ export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> =
       if (!identity) return reply.code(404).send({ message: 'Conversation not found' });
       const control = await agentControl.pause(identity);
       if (!control) return reply.code(404).send({ message: 'Conversation not found' });
+      return serializeAgentControl(control);
+    },
+  );
+
+  app.patch<{ Params: { id: string }; Body: { disabled: boolean } }>(
+    '/conversations/:id/agent/contact-setting',
+    {
+      schema: {
+        params: conversationParams,
+        body: {
+          type: 'object',
+          required: ['disabled'],
+          properties: { disabled: { type: 'boolean' } },
+          additionalProperties: false,
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!agentControl) return reply.code(503).send({ message: 'Conversation agent control is not configured' });
+      const identity = parseConversationId(request.params.id);
+      if (!identity) return reply.code(404).send({ message: 'Conversation not found' });
+      const control = await agentControl.setPermanentlyDisabled(identity, request.body.disabled);
+      if (!control) return reply.code(404).send({ message: 'Conversation not found' });
+      request.log.info({ conversationId: request.params.id, disabled: request.body.disabled }, 'Permanent contact agent setting updated');
       return serializeAgentControl(control);
     },
   );

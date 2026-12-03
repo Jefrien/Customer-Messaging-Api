@@ -13,10 +13,11 @@ export interface ConversationMessage {
   deliveryStatus: { status: string; occurredAt: string | null } | null;
 }
 export interface AgentState {
-  status: 'enabled' | 'paused';
+  status: 'enabled' | 'paused' | 'disabled';
   isResponding: boolean;
   pausedAt: string | null;
   resumedAt: string | null;
+  permanentlyDisabledAt: string | null;
   contextResetAfterRowId: string | null;
 }
 export interface Conversation {
@@ -142,6 +143,7 @@ export const api = {
   send: (id: string, text: string) => request<{ wamid: string; status: string }>(`/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify({ text }) }),
   agent: (id: string) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent`),
   pauseAgent: (id: string) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent/pause`, { method: 'POST' }),
+  setContactAgentDisabled: (id: string, disabled: boolean) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent/contact-setting`, { method: 'PATCH', body: JSON.stringify({ disabled }) }),
   resumeAgent: (id: string) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent`, { method: 'POST' }),
   resetContext: (id: string) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent/context/reset`, { method: 'POST' }),
   setContactName: (id: string, name: string | null) => request<{ metaName: string | null; customName: string | null; displayName: string }>(

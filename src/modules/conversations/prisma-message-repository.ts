@@ -38,7 +38,7 @@ export function createMessageRepository(db: PrismaClient, queues?: MessageQueueO
                 });
               }
               const control = incoming ? await readAgentControl(tx, threadKey) : null;
-              const queueAgent = Boolean(queues?.agentEnabled && incoming && !control?.pausedAt);
+              const queueAgent = Boolean(queues?.agentEnabled && incoming && !control?.pausedAt && !control?.permanentlyDisabledAt);
               const queuePush = Boolean(queues?.notificationsEnabled && incoming);
               const { receivedAt } = await tx.whatsAppMessage.create({
                 data: {

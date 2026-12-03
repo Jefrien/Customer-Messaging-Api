@@ -5,15 +5,16 @@ import { conversationFilter, conversationKey, lockConversation } from '../conver
 export interface ConversationAgentControl {
   pausedAt: Date | null;
   resumedAt: Date | null;
+  permanentlyDisabledAt?: Date | null;
   contextResetAfterRowId?: bigint | null;
   isResponding?: boolean;
 }
 
 export function isAgentJobAllowed(control: ConversationAgentControl | null, receivedAt: Date): boolean {
-  return !control?.pausedAt && (!control?.resumedAt || receivedAt > control.resumedAt);
+  return !control?.permanentlyDisabledAt && !control?.pausedAt && (!control?.resumedAt || receivedAt > control.resumedAt);
 }
 
-const controlFields = { pausedAt: true, resumedAt: true, contextResetAfterRowId: true } satisfies Prisma.AgentThreadSelect;
+const controlFields = { pausedAt: true, resumedAt: true, permanentlyDisabledAt: true, contextResetAfterRowId: true } satisfies Prisma.AgentThreadSelect;
 
 export function readAgentControl(db: Pick<PrismaClient, 'agentThread'>, threadKey: string) {
   return db.agentThread.findUnique({ where: { threadKey }, select: controlFields });
@@ -134,6 +135,19 @@ export function createConversationAgentControl(db: PrismaClient) {
         return tx.agentThread.update({
           where: { threadKey },
           data: { pausedAt: new Date() },
+          select: controlFields,
+        });
+      }, { isolationLevel: 'ReadCommitted' });
+    },
+
+    setPermanentlyDisabled(identity: ConversationIdentity, disabled: boolean): Promise<ConversationAgentControl | undefined> {
+      return db.$transaction(async (tx) => {
+        const message = await tx.whatsAppMessage.findFirst({ where: conversationFilter(identity), select: { rowId: true } });
+        if (!message) return;
+        const threadKey = await lockConversation(tx, identity);
+        return tx.agentThread.update({
+          where: { threadKey },
+          data: { permanentlyDisabledAt: disabled ? new Date() : null },
           select: controlFields,
         });
       }, { isolationLevel: 'ReadCommitted' });

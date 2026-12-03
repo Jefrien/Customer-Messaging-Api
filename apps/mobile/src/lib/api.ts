@@ -28,10 +28,11 @@ export interface Conversation {
   agentStatus: AgentState | null;
 }
 export interface AgentState {
-  status: 'enabled' | 'paused';
+  status: 'enabled' | 'paused' | 'disabled';
   isResponding: boolean;
   pausedAt: string | null;
   resumedAt: string | null;
+  permanentlyDisabledAt: string | null;
   contextResetAfterRowId: string | null;
 }
 
@@ -79,7 +80,7 @@ export const api = {
   me: () => request<{ id: string; email: string; role: 'ADMIN' }>('/auth/me'),
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
   conversations: () => request<ApiPage<Conversation>>('/conversations?limit=50'),
-  messages: (id: string) => request<ApiPage<ConversationMessage>>(`/conversations/${encodeURIComponent(id)}/messages?limit=50`),
+  messages: (id: string, cursor?: string) => request<ApiPage<ConversationMessage>>(`/conversations/${encodeURIComponent(id)}/messages?limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
   mediaBlob: async (conversationId: string, wamid: string): Promise<Blob> => {
     const token = await readSession();
     const response = await fetch(`${apiBase}/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(wamid)}/media`, {
@@ -94,6 +95,7 @@ export const api = {
   send: (id: string, text: string) => request<{ wamid: string; status: string }>(`/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify({ text }) }),
   agent: (id: string) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent`),
   pauseAgent: (id: string) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent/pause`, { method: 'POST' }),
+  setContactAgentDisabled: (id: string, disabled: boolean) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent/contact-setting`, { method: 'PATCH', body: JSON.stringify({ disabled }) }),
   resumeAgent: (id: string) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent`, { method: 'POST' }),
   resetContext: (id: string) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent/context/reset`, { method: 'POST' }),
   setContactName: (id: string, name: string | null) => request<{ metaName: string | null; customName: string | null; displayName: string }>(
@@ -104,6 +106,10 @@ export const api = {
   ),
   orders: (view: 'pending' | 'registered') => request<{ items: CustomerOrder[] }>(`/orders?view=${view}`),
   registerOrder: (id: string) => request<CustomerOrder>(`/orders/${encodeURIComponent(id)}/register`, { method: 'PATCH' }),
+  agentTestMode: () => request<{ enabled: boolean; phoneNumber: string }>('/admin/agent/test-mode'),
+  saveAgentTestMode: (settings: { enabled: boolean; phoneNumber: string }) => request<{ enabled: boolean; phoneNumber: string }>('/admin/agent/test-mode', {
+    method: 'PUT', body: JSON.stringify(settings),
+  }),
   registerPushDevice: (token: string, platform: 'ANDROID' | 'IOS') => request<void>('/notifications/devices', {
     method: 'POST', body: JSON.stringify({ token, platform }),
   }),
