@@ -17,6 +17,7 @@ export interface ClaimedAgentJob {
 interface SkippedAgentJob {
   kind: 'skipped';
   id: bigint;
+  reason: 'operator-control' | 'before-agent-start' | 'test-mode-phone-mismatch';
 }
 
 interface DiscardedAgentJob {
@@ -26,11 +27,17 @@ interface DiscardedAgentJob {
   reason: 'attempts-exhausted' | 'invalid-payload';
 }
 
-export function createAgentQueue(db: PrismaClient) {
+export function createAgentQueue(db: PrismaClient, ignoreMessagesBefore?: Date, testPhoneNumber?: string) {
   return {
     claim: (): Promise<ClaimedAgentJob | DiscardedAgentJob | SkippedAgentJob | undefined> => db.$transaction(async (tx) => {
-      const [next] = await tx.$queryRaw<{ messageRowId: bigint; attempts: number; threadKey: string; receivedAt: Date }[]>`
-        SELECT job.messageRowId, job.attempts, job.threadKey, message.receivedAt
+      const [next] = await tx.$queryRaw<{
+        messageRowId: bigint;
+        attempts: number;
+        threadKey: string;
+        receivedAt: Date;
+        peerPhone: string | null;
+      }[]>`
+        SELECT job.messageRowId, job.attempts, job.threadKey, message.receivedAt, message.peerPhone
         FROM AgentJob AS job
         JOIN WhatsAppMessage AS message ON message.rowId = job.messageRowId
         WHERE job.finishedAt IS NULL AND job.availableAt <= CURRENT_TIMESTAMP(3)
@@ -49,10 +56,20 @@ export function createAgentQueue(db: PrismaClient) {
       }
 
       const where = { messageRowId: next.messageRowId };
+      if (ignoreMessagesBefore && next.receivedAt < ignoreMessagesBefore) {
+        await tx.agentJob.update({ where, data: { finishedAt: new Date(), leaseToken: null } });
+        return { kind: 'skipped', id: next.messageRowId, reason: 'before-agent-start' };
+      }
+
+      if (testPhoneNumber && next.peerPhone?.replace(/\D/g, '') !== testPhoneNumber) {
+        await tx.agentJob.update({ where, data: { finishedAt: new Date(), leaseToken: null } });
+        return { kind: 'skipped', id: next.messageRowId, reason: 'test-mode-phone-mismatch' };
+      }
+
       const control = await readAgentControl(tx, next.threadKey);
       if (!isAgentJobAllowed(control, next.receivedAt)) {
         await tx.agentJob.update({ where, data: { finishedAt: new Date(), leaseToken: null } });
-        return { kind: 'skipped', id: next.messageRowId };
+        return { kind: 'skipped', id: next.messageRowId, reason: 'operator-control' };
       }
 
       if (next.attempts >= maxAttempts) {

@@ -12,7 +12,7 @@ interface AgentWorkerOptions {
   logError: (context: AgentWorkerErrorContext, error?: unknown) => void;
   reply?: (job: ClaimedAgentJob, text: string, signal: AbortSignal) => Promise<void>;
   logCompleted?: (job: ClaimedAgentJob) => void;
-  logSkipped?: (id: bigint) => void;
+  logSkipped?: (id: bigint, reason: 'operator-control' | 'before-agent-start' | 'test-mode-phone-mismatch') => void;
 }
 
 interface AgentWorkerErrorContext {
@@ -48,7 +48,7 @@ export async function runAgentWorker(options: AgentWorkerOptions) {
     let succeeded = false;
     let processingError: unknown;
     try {
-      const text = await agent.onIncomingMessage(job.message, controller.signal);
+      const text = await agent.onIncomingMessage(job.message, controller.signal, job.id);
       if (text !== undefined) {
         if (!reply) {
           throw new Error('Agent reply sending is not configured');
@@ -75,7 +75,7 @@ export async function runAgentWorker(options: AgentWorkerOptions) {
       try {
         const job = active.size < concurrency ? await queue.claim() : undefined;
         if (job?.kind === 'skipped') {
-          logSkipped?.(job.id);
+          logSkipped?.(job.id, job.reason);
           continue;
         }
 

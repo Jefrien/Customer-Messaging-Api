@@ -1,6 +1,6 @@
 # Cloud WhatsApp CRM
 
-API de Fastify con TypeScript estricto y Prisma para MySQL. `whatsapp` valida y traduce los webhooks de Meta, `conversations` define y persiste sus eventos, y `agent` define el contrato para procesar mensajes entrantes.
+API de Fastify con TypeScript estricto y Prisma para MySQL. `whatsapp` valida y traduce los webhooks de Meta, `conversations` define y persiste sus eventos, y `agent` procesa mensajes en cola y genera respuestas con OpenAI.
 
 ## Desarrollo local
 
@@ -106,7 +106,17 @@ Al confirmar Meta la operación, la API devuelve el WAMID, `status: "read"` y el
 
 El worker es otro proceso Node.js del mismo proyecto. Procesa hasta cinco conversaciones en paralelo por defecto y toma el siguiente mensaje de cada hilo cuando termina el anterior. Cuando `AGENT_QUEUE_ENABLED=true`, los mensajes entrantes nuevos crean un trabajo en MySQL dentro de la misma transacción. Los ecos manuales y los estados de entrega siguen su procesamiento habitual.
 
-El proceso ejecuta una tarea de diagnóstico que registra el WAMID. Los reintentos usan espera exponencial y un trabajo fallido queda registrado en MySQL tras agotar sus intentos. Cuando se conecte la IA, el manejador deberá tolerar reejecuciones tras una caída del worker.
+El worker queda inactivo mientras `AGENT_ENABLED=false`; los mensajes permanecen en cola y no se consumen. Para habilitar respuestas, configura `OPENAI_API_KEY`, `META_ACCESS_TOKEN` y `AGENT_ENABLED=true` en el `.env` del servidor. El modelo predeterminado es `gpt-6-luna` y se puede cambiar con `AGENT_MODEL`. Reinicia el worker después de cambiar esas variables.
+
+Para probar con un solo contacto, configura `AGENT_TEST_MODE=true` y `AGENT_TEST_PHONE_NUMBER=502XXXXXXXX` (solo dígitos; incluye código de país). El worker solo genera respuestas para ese número. Los demás mensajes se guardan normalmente, pero sus trabajos se omiten y no se responderán al desactivar el modo. Para habilitar todos los contactos, cambia `AGENT_TEST_MODE=false` y reinicia el worker. El teléfono permitido no se escribe en logs.
+
+Los datos bancarios están fuera de `negocio.md`, porque este repositorio es público. Si quieres que el agente los comparta al recibir una consulta de pago, configura los números y titulares en `AGENT_BANRURAL_ACCOUNT_NUMBER`, `AGENT_BANRURAL_ACCOUNT_HOLDER`, `AGENT_BI_ACCOUNT_NUMBER` y `AGENT_BI_ACCOUNT_HOLDER` dentro del `.env` privado del VPS.
+
+El agente lee `negocio.md` desde el repositorio; el workflow incluye una copia en el build publicado. Completa ese documento con la información aprobada del negocio y despliega el cambio. También puedes definir `AGENT_KNOWLEDGE_PATH` para usar una ruta distinta en el servidor. El documento se carga en cada trabajo para que los cambios entren en vigor sin reiniciar el worker. El agente incluye los últimos 12 mensajes de texto del hilo; por ahora omite mensajes que no contienen texto legible.
+
+El documento describe capacidades futuras como envío de imágenes, consulta de inventario y agenda, pedidos, pagos, puntos y transferencia automática. Esas herramientas aún no están conectadas: el agente solo responde por texto y debe pedir confirmación de un operador para esas acciones.
+
+Las reglas generales están en el código y la información comercial editable está en Markdown. No agregues credenciales ni datos privados de clientes al documento. El agente debe preguntar o derivar a un operador cuando falte información; los controles de pausa y reserva evitan enviar respuestas automáticas después de que el operador tomó el hilo. Los reintentos usan espera exponencial y un trabajo fallido queda registrado en MySQL tras agotar sus intentos.
 
 ### Primera instalación en CloudPanel
 
@@ -121,12 +131,14 @@ pm2 save
 ```
 
 4. Una vez iniciado el worker, agrega `AGENT_QUEUE_ENABLED=true` al `.env` y ejecuta `pm2 restart customer-messaging-api`. Desde ese momento, la API encola los mensajes entrantes nuevos.
+5. Para activar las respuestas de IA, actualiza `negocio.md`, define `OPENAI_API_KEY` y `AGENT_ENABLED=true` en el `.env`, y reinicia el worker. También debe estar configurado `META_ACCESS_TOKEN`. Los trabajos recibidos antes de iniciar el agente se omiten, para evitar respuestas atrasadas al activarlo.
+6. Mientras validas, usa `AGENT_TEST_MODE=true` y `AGENT_TEST_PHONE_NUMBER=502XXXXXXXX`. Los demás mensajes se guardan, pero sus trabajos de agente se marcan omitidos.
 
 Los próximos deploys reinician ambos procesos si el worker ya está registrado. Usa `pm2 logs customer-messaging-worker` para verificar la ejecución de trabajos nuevos.
 
 ### Envíos del agente
 
-El workflow aplica `20261203003000_agent_reply_guard` al desplegar. El worker de diagnóstico sigue sin enviar respuestas.
+El workflow aplica la migración `20261203003000_agent_reply_guard` al desplegar.
 
 Antes de llamar a Meta, el worker verifica que aún posee el trabajo y busca respuestas humanas más recientes en el mismo hilo. La comprobación cubre los ecos de WhatsApp Business y los envíos del CRM. Si encuentra una respuesta, guarda `SUPPRESSED`. Si el operador responde después de la reserva, o su webhook aún no se ha guardado, la llamada a Meta ya puede estar en curso.
 
