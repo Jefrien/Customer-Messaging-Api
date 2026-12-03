@@ -11,7 +11,7 @@ import { createPrismaClient } from './infrastructure/prisma.ts';
 import { createMessageRepository } from './modules/conversations/prisma-message-repository.ts';
 import { buildApp } from './app.ts';
 import { createStaffAuthService } from './modules/auth/staff-auth.ts';
-import { createAgentConfigurationStore, defaultAgentKnowledge, defaultAgentToolSettings } from './modules/agent/agent-configuration.ts';
+import { createAgentConfigurationStore, defaultAgentKnowledge, defaultAgentOperationalRules, defaultAgentToolSettings } from './modules/agent/agent-configuration.ts';
 import { defaultAgentMenu, defaultAgentMenuCategories } from './modules/agent/agent-menu.ts';
 
 const {
@@ -55,6 +55,7 @@ const staffAuth = createStaffAuthService(db);
 const agentConfiguration = createAgentConfigurationStore(db, async () => ({
   model: agentModel,
   instructions: '',
+  operationalRules: defaultAgentOperationalRules,
   knowledge: defaultAgentKnowledge,
   menuImageUrl: agentMenuImageUrl || null,
   menuItems: defaultAgentMenu,

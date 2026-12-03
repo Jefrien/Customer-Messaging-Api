@@ -11,6 +11,7 @@ interface ConfigurationBody {
   expectedVersion: number;
   model: string;
   instructions: string;
+  operationalRules: string;
   knowledge: string;
   menuImageUrl: string | null;
   menuItems: Array<{
@@ -32,11 +33,12 @@ interface ConfigurationBody {
 
 const bodySchema = {
   type: 'object',
-  required: ['expectedVersion', 'model', 'instructions', 'knowledge', 'menuImageUrl', 'menuItems', 'menuCategories', 'tools'],
+  required: ['expectedVersion', 'model', 'instructions', 'operationalRules', 'knowledge', 'menuImageUrl', 'menuItems', 'menuCategories', 'tools'],
   properties: {
     expectedVersion: { type: 'integer', minimum: 1 },
     model: { type: 'string', minLength: 1, maxLength: 100 },
     instructions: { type: 'string', maxLength: 20_000 },
+    operationalRules: { type: 'string', maxLength: 30_000 },
     knowledge: { type: 'string', minLength: 1, maxLength: 60_000 },
     menuImageUrl: { anyOf: [{ type: 'string', maxLength: 2048 }, { type: 'null' }] },
     menuItems: {

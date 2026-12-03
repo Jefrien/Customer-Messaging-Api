@@ -4,8 +4,14 @@ import { menuCategoriesFromJson, menuFromJson, validateAgentMenu, validateAgentM
 
 const configurationId = 'primary';
 const maximumInstructionsCharacters = 20_000;
+const maximumOperationalRulesCharacters = 30_000;
 const maximumKnowledgeCharacters = 60_000;
 export const defaultAgentKnowledge = 'Configura la información y políticas del negocio desde la sección Agente del CRM. Los productos, categorías, precios e imagen oficial se administran por separado en Productos.';
+export const defaultAgentOperationalRules = [
+  'Urgencias y preparación: pasteles normales requieren al menos 4 horas. Para solicitudes dentro de ese plazo, consulta al personal si hay uno listo; no rechaces ni prometas disponibilidad. Fresas con crema de 7, 12 o 16 oz, frappés y malteadas pueden prepararse al momento.',
+  'Fotos de pasteles: la fotografía comestible se puede agregar a cualquier tamaño del catálogo por Q30 y requiere al menos 2 días. Confirma que sí se puede y pide al cliente que envíe la imagen cuando quiera. Si necesita el pastel antes, ofrece consultar si se puede usar una foto no comestible; no inventes el plazo ni el precio y transfiere al personal para confirmarlos.',
+  'Pedidos: para pasteles cuadrados de 35–45 y 50–100 porciones, confirma con el personal el recargo del pan de chocolate antes de cotizarlo. Transfiere cuando el precio, disponibilidad, entrega o política no estén confirmados. El takeover humano pausa las respuestas automáticas.',
+].join('\n\n');
 export const defaultAgentToolSettings: AgentToolSettings = {
   send_catalog_image: true,
   create_customer_order: true,
@@ -21,6 +27,7 @@ export interface AgentToolSettings {
 export interface AgentConfigurationData {
   model: string;
   instructions: string;
+  operationalRules: string;
   knowledge: string;
   menuImageUrl: string | null;
   menuItems: AgentMenuProduct[];
@@ -70,6 +77,7 @@ function snapshot(row: {
   version: number;
   model: string;
   instructions: string;
+  operationalRules: string;
   knowledge: string;
   menuImageUrl: string | null;
   menuItems: Prisma.JsonValue | null;
@@ -83,6 +91,7 @@ function snapshot(row: {
     version: row.version,
     model: row.model,
     instructions: row.instructions,
+    operationalRules: row.operationalRules,
     knowledge: row.knowledge,
     menuImageUrl: row.menuImageUrl,
     menuItems,
@@ -99,6 +108,9 @@ function validateConfiguration(value: AgentConfigurationData): AgentConfiguratio
   }
   if (value.instructions.length > maximumInstructionsCharacters) {
     throw new AgentConfigurationValidationError(`Las instrucciones no pueden superar ${maximumInstructionsCharacters} caracteres`);
+  }
+  if (value.operationalRules.length > maximumOperationalRulesCharacters) {
+    throw new AgentConfigurationValidationError(`Las reglas operativas no pueden superar ${maximumOperationalRulesCharacters} caracteres`);
   }
   if (!value.knowledge.trim() || value.knowledge.length > maximumKnowledgeCharacters) {
     throw new AgentConfigurationValidationError(`El conocimiento debe tener texto y no superar ${maximumKnowledgeCharacters} caracteres`);
@@ -152,6 +164,7 @@ export function createAgentConfigurationStore(
             version: created.version,
             model: created.model,
             instructions: created.instructions,
+            operationalRules: created.operationalRules,
             knowledge: created.knowledge,
             menuImageUrl: created.menuImageUrl,
             menuItems: initial.menuItems as unknown as Prisma.InputJsonValue,
@@ -193,6 +206,7 @@ export function createAgentConfigurationStore(
           version: published.version,
           model: published.model,
           instructions: published.instructions,
+          operationalRules: published.operationalRules,
           knowledge: published.knowledge,
           menuImageUrl: published.menuImageUrl,
           menuItems: published.menuItems as Prisma.InputJsonValue,
@@ -216,6 +230,7 @@ export function createAgentConfigurationStore(
         data: {
           model: revision.model,
           instructions: revision.instructions,
+          operationalRules: revision.operationalRules,
           knowledge: revision.knowledge,
           menuImageUrl: revision.menuImageUrl,
           menuItems: menuFromJson(revision.menuItems) as unknown as Prisma.InputJsonValue,
@@ -234,6 +249,7 @@ export function createAgentConfigurationStore(
           version: restored.version,
           model: restored.model,
           instructions: restored.instructions,
+          operationalRules: restored.operationalRules,
           knowledge: restored.knowledge,
           menuImageUrl: restored.menuImageUrl,
           menuItems: restored.menuItems as Prisma.InputJsonValue,

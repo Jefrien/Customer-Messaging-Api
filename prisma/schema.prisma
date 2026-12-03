@@ -270,6 +270,7 @@ model AgentConfiguration {
   version      Int                         @default(1)
   model        String                      @db.VarChar(100)
   instructions String                      @db.Text
+  operationalRules String                  @db.LongText
   knowledge    String                      @db.LongText
   menuImageUrl String?                     @db.VarChar(2048)
   menuItems    Json?
@@ -288,6 +289,7 @@ model AgentConfigurationRevision {
   version      Int
   model        String             @db.VarChar(100)
   instructions String             @db.Text
+  operationalRules String         @db.LongText
   knowledge    String             @db.LongText
   menuImageUrl String?            @db.VarChar(2048)
   menuItems    Json?

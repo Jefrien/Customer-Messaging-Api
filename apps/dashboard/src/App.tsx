@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
   Activity, ArrowLeft, BookOpen, Bot, Check, CheckCheck, ChevronRight,
   ClipboardList, Clock3, FileText, Image as ImageIcon, Inbox, LogOut, MessageCircle,
@@ -97,6 +99,7 @@ function changedConfigurationLabels(current: AgentConfiguration, proposed: Agent
   const labels: Array<[boolean, string]> = [
     [current.model !== proposed.model, 'Modelo'],
     [current.instructions !== proposed.instructions, 'Instrucciones'],
+    [current.operationalRules !== proposed.operationalRules, 'Reglas operativas'],
     [current.knowledge !== proposed.knowledge, 'Conocimiento'],
     [current.menuImageUrl !== proposed.menuImageUrl, 'Imagen'],
     [JSON.stringify(current.menuItems) !== JSON.stringify(proposed.menuItems), 'Productos'],
@@ -110,6 +113,7 @@ function configurationProposalChanges(current: AgentConfiguration, proposed: Age
   const changes: Array<{ label: string; before: string; after: string }> = [];
   if (current.model !== proposed.model) changes.push({ label: 'Modelo', before: current.model, after: proposed.model });
   if (current.instructions !== proposed.instructions) changes.push({ label: 'Instrucciones adicionales', before: current.instructions || '(vacías)', after: proposed.instructions || '(vacías)' });
+  if (current.operationalRules !== proposed.operationalRules) changes.push({ label: 'Reglas operativas', before: current.operationalRules || '(vacías)', after: proposed.operationalRules || '(vacías)' });
   if (current.knowledge !== proposed.knowledge) changes.push({ label: 'Conocimiento del negocio', before: current.knowledge, after: proposed.knowledge });
   if (current.menuImageUrl !== proposed.menuImageUrl) changes.push({ label: 'Imagen del menú', before: current.menuImageUrl || '(sin imagen)', after: proposed.menuImageUrl || '(sin imagen)' });
   if (JSON.stringify(current.menuCategories) !== JSON.stringify(proposed.menuCategories)) changes.push({ label: 'Categorías', before: current.menuCategories.join(' · '), after: proposed.menuCategories.join(' · ') });
@@ -193,6 +197,7 @@ export function App() {
   const [adminMessageDraft, setAdminMessageDraft] = useState('');
   const [adminAssistantBusy, setAdminAssistantBusy] = useState(false);
   const [adminProposal, setAdminProposal] = useState<AgentConfigurationInput | null>(null);
+  const [adminConversationContextId, setAdminConversationContextId] = useState<string | null>(null);
   const [adminChatOpen, setAdminChatOpen] = useState(false);
   const [proposalReviewOpen, setProposalReviewOpen] = useState(false);
   const adminChatOwner = useRef<string | null>(null);
@@ -222,6 +227,7 @@ export function App() {
     configuration.version !== configurationDraft.version ||
     configuration.model !== configurationDraft.model ||
     configuration.instructions !== configurationDraft.instructions ||
+    configuration.operationalRules !== configurationDraft.operationalRules ||
     configuration.knowledge !== configurationDraft.knowledge ||
     configuration.menuImageUrl !== configurationDraft.menuImageUrl ||
     JSON.stringify(configuration.menuItems) !== JSON.stringify(configurationDraft.menuItems) ||
@@ -358,15 +364,17 @@ export function App() {
     const storageKey = `crm-admin-assistant:${user.id}`;
     skipAdminChatPersist.current = true;
     try {
-      const saved = JSON.parse(window.localStorage.getItem(storageKey) ?? '{}') as { messages?: unknown; proposal?: unknown };
+      const saved = JSON.parse(window.localStorage.getItem(storageKey) ?? '{}') as { messages?: unknown; proposal?: unknown; conversationId?: unknown };
       setAdminMessages(Array.isArray(saved.messages) ? saved.messages.filter((message): message is AdminAssistantMessage =>
         typeof message === 'object' && message !== null &&
         ((message as AdminAssistantMessage).role === 'user' || (message as AdminAssistantMessage).role === 'assistant') &&
         typeof (message as AdminAssistantMessage).content === 'string') : []);
       setAdminProposal(saved.proposal && typeof saved.proposal === 'object' ? saved.proposal as AgentConfigurationInput : null);
+      setAdminConversationContextId(typeof saved.conversationId === 'string' ? saved.conversationId : null);
     } catch {
       setAdminMessages([]);
       setAdminProposal(null);
+      setAdminConversationContextId(null);
     }
     adminChatOwner.current = user.id;
   }, [user]);
@@ -374,9 +382,9 @@ export function App() {
     if (!user || adminChatOwner.current !== user.id) return;
     if (skipAdminChatPersist.current) { skipAdminChatPersist.current = false; return; }
     try {
-      window.localStorage.setItem(`crm-admin-assistant:${user.id}`, JSON.stringify({ messages: adminMessages, proposal: adminProposal }));
+      window.localStorage.setItem(`crm-admin-assistant:${user.id}`, JSON.stringify({ messages: adminMessages, proposal: adminProposal, conversationId: adminConversationContextId }));
     } catch { /* The chat remains available if browser storage is full or disabled. */ }
-  }, [adminMessages, adminProposal, user]);
+  }, [adminMessages, adminProposal, adminConversationContextId, user]);
   useEffect(() => {
     if (!user) return;
     void api.openAiKeyStatus().then((status) => {
@@ -463,6 +471,7 @@ export function App() {
       const result = await api.publishAgentConfiguration(configuration.version, {
         model: configurationDraft.model.trim(),
         instructions: configurationDraft.instructions,
+        operationalRules: configurationDraft.operationalRules,
         knowledge: configurationDraft.knowledge,
         menuImageUrl: configurationDraft.menuImageUrl?.trim() || null,
         menuItems: configurationDraft.menuItems,
@@ -514,7 +523,7 @@ export function App() {
     setAdminAssistantBusy(true);
     setAdminProposal(null);
     try {
-      const result = await api.agentAssistant(nextMessages);
+      const result = await api.agentAssistant(nextMessages, adminConversationContextId);
       if (generation !== adminChatGeneration.current) return;
       setAdminMessages([...nextMessages, { role: 'assistant', content: result.reply }]);
       setAdminProposal(result.configuration);
@@ -545,6 +554,7 @@ export function App() {
     setAdminMessages([]);
     setAdminMessageDraft('');
     setAdminProposal(null);
+    setAdminConversationContextId(null);
     setProposalReviewOpen(false);
     if (user) window.localStorage.removeItem(`crm-admin-assistant:${user.id}`);
   }
@@ -757,7 +767,7 @@ export function App() {
       </div>}
     </section>}
 
-    {page === 'agent' && <section className="page-workspace agent-page"><header className="page-heading"><div><span className="eyebrow">CONFIGURACIÓN Y CONOCIMIENTO</span><h1>Agente</h1><p>Actualiza instrucciones y datos de referencia. Cada publicación queda en el historial.</p></div>{configuration && <div className="version-badge"><span>PUBLICADA</span><b>v{configuration.version}</b></div>}</header>{loadingConfiguration || !configurationDraft || !configuration ? <div className="page-loading">Cargando configuración…</div> : <div className="agent-settings-layout"><form className="agent-settings-form" onSubmit={(event) => void publishConfiguration(event)}><div className="settings-section"><div className="settings-section-title"><div className="settings-icon"><Sparkles size={17} /></div><div><h2>Comportamiento</h2><p>Personaliza el estilo y la forma de atender.</p></div></div><label className="field-label">Modelo de OpenAI<input maxLength={100} value={configurationDraft.model} onChange={(event) => setConfigurationDraft({ ...configurationDraft, model: event.target.value })} placeholder="gpt-6-luna" /><small>Usa un identificador disponible en tu proyecto de OpenAI.</small></label><label className="field-label">Instrucciones adicionales<textarea rows={7} maxLength={20_000} value={configurationDraft.instructions} onChange={(event) => setConfigurationDraft({ ...configurationDraft, instructions: event.target.value })} placeholder="Tono, preferencias y contexto adicional para el agente…" /><small>Las reglas de seguridad y validación de pedidos del sistema se mantienen protegidas.</small></label></div>
+    {page === 'agent' && <section className="page-workspace agent-page"><header className="page-heading"><div><span className="eyebrow">CONFIGURACIÓN Y CONOCIMIENTO</span><h1>Agente</h1><p>Actualiza instrucciones y datos de referencia. Cada publicación queda en el historial.</p></div>{configuration && <div className="version-badge"><span>PUBLICADA</span><b>v{configuration.version}</b></div>}</header>{loadingConfiguration || !configurationDraft || !configuration ? <div className="page-loading">Cargando configuración…</div> : <div className="agent-settings-layout"><form className="agent-settings-form" onSubmit={(event) => void publishConfiguration(event)}><div className="settings-section"><div className="settings-section-title"><div className="settings-icon"><Sparkles size={17} /></div><div><h2>Comportamiento</h2><p>Personaliza el estilo y la forma de atender.</p></div></div><label className="field-label">Modelo de OpenAI<input maxLength={100} value={configurationDraft.model} onChange={(event) => setConfigurationDraft({ ...configurationDraft, model: event.target.value })} placeholder="gpt-6-luna" /><small>Usa un identificador disponible en tu proyecto de OpenAI.</small></label><label className="field-label">Instrucciones adicionales<textarea rows={7} maxLength={20_000} value={configurationDraft.instructions} onChange={(event) => setConfigurationDraft({ ...configurationDraft, instructions: event.target.value })} placeholder="Tono, preferencias y contexto adicional para el agente…" /><small>Las protecciones técnicas y validaciones de datos siguen activas automáticamente.</small></label><label className="field-label">Reglas operativas<textarea rows={10} maxLength={30_000} value={configurationDraft.operationalRules} onChange={(event) => setConfigurationDraft({ ...configurationDraft, operationalRules: event.target.value })} placeholder="Anticipación, urgencias, fotos, pedidos y cuándo transferir al personal…" /><small>Estas reglas comerciales llegan al agente y también las puede revisar y editar el asistente administrativo. {configurationDraft.operationalRules.length.toLocaleString('es-GT')} / 30,000 caracteres.</small></label></div>
         <div className="settings-section"><div className="settings-section-title"><div className="settings-icon blue"><FileText size={17} /></div><div><h2>Conocimiento del negocio</h2><p>Esta información reemplaza el documento usado como referencia inicial.</p></div></div><label className="field-label">Documento de referencia<textarea className="knowledge-editor" rows={22} maxLength={60_000} value={configurationDraft.knowledge} onChange={(event) => setConfigurationDraft({ ...configurationDraft, knowledge: event.target.value })} /><small>{configurationDraft.knowledge.length.toLocaleString('es-GT')} / 60,000 caracteres</small></label></div>
         <div className="settings-section"><div className="settings-section-title"><div className="settings-icon gold"><WandSparkles size={17} /></div><div><h2>Herramientas</h2><p>Activa las acciones de negocio disponibles para el agente.</p></div></div><div className="tool-toggle"><span><b>Enviar imagen del menú</b><small>Envía la imagen de menú cuando el cliente la solicita.</small></span><button type="button" className={`switch ${configurationDraft.tools.send_catalog_image ? 'on' : ''}`} role="switch" aria-checked={configurationDraft.tools.send_catalog_image} onClick={() => setConfigurationDraft({ ...configurationDraft, tools: { ...configurationDraft.tools, send_catalog_image: !configurationDraft.tools.send_catalog_image } })}><i /></button></div><div className="tool-toggle"><span><b>Registrar pedidos</b><small>Guarda pedidos aceptados y calcula el total desde el catálogo.</small></span><button type="button" className={`switch ${configurationDraft.tools.create_customer_order ? 'on' : ''}`} role="switch" aria-checked={configurationDraft.tools.create_customer_order} onClick={() => setConfigurationDraft({ ...configurationDraft, tools: { ...configurationDraft.tools, create_customer_order: !configurationDraft.tools.create_customer_order } })}><i /></button></div><div className="tool-toggle"><span><b>Transferir al equipo</b><small>Herramienta esencial para casos que necesitan revisión humana.</small></span><button type="button" className="switch on locked" role="switch" aria-checked="true" disabled title="Siempre activa por seguridad"><i /></button></div></div>
         <div className="publish-bar"><span><ShieldCheck size={15} /> Publicar aplica la configuración en el siguiente mensaje.</span><button className="primary-button" disabled={savingConfiguration || !configurationDirty}>{savingConfiguration ? 'Publicando…' : 'Guardar y publicar'}<Check size={16} /></button></div>
@@ -766,7 +776,8 @@ export function App() {
     <button type="button" className={`admin-chat-launcher ${adminChatOpen ? 'open' : ''}`} onClick={() => { const opening = !adminChatOpen; setAdminChatOpen(opening); if (opening && !configuration) void loadConfiguration(); }} aria-label={adminChatOpen ? 'Cerrar asistente' : 'Abrir asistente de configuración'}><MessageSquare size={19} /><span>Asistente</span>{adminProposal && <i />}</button>
     {adminChatOpen && <aside className="admin-chat-float" aria-label="Asistente de configuración">
       <header><div className="admin-chat-float-title"><span className="settings-icon gold"><Sparkles size={16} /></span><span><b>Asistente de configuración</b><small>{adminProposal ? 'Hay una propuesta pendiente' : 'Disponible en todo el dashboard'}</small></span></div><div className="admin-chat-float-actions"><button type="button" className="secondary-button" disabled={adminAssistantBusy} onClick={startNewAdminChat}><Plus size={13} />Nuevo chat</button><button type="button" className="icon-button" onClick={() => setAdminChatOpen(false)} aria-label="Cerrar asistente"><X size={17} /></button></div></header>
-      <div className="admin-chat-messages">{adminMessages.length === 0 && <div className="admin-chat-empty"><MessageCircle size={22} /><b>¿Qué quieres cambiar?</b><span>Ejemplo: “Agrega una categoría temporal y mueve ahí los frappés”.</span></div>}{adminMessages.map((message, index) => <article className={`admin-chat-message ${message.role}`} key={`${message.role}-${index}`}><span>{message.role === 'user' ? 'Tú' : 'Asistente'}</span><p>{message.content}</p></article>)}{adminAssistantBusy && <div className="admin-chat-thinking"><i /><i /><i /> Preparando propuesta…</div>}</div>
+      <label className="admin-chat-context">Contexto de análisis<select value={adminConversationContextId ?? ''} onChange={(event) => setAdminConversationContextId(event.target.value || null)}><option value="">Sin conversación adjunta</option>{conversations.map((conversation) => <option key={conversation.id} value={conversation.id}>{conversation.displayName} · {conversation.peerPhone || conversation.peerUserId || 'sin número'}</option>)}</select><small>Si la adjuntas, el asistente revisará sus últimos 100 mensajes al responder.</small></label>
+      <div className="admin-chat-messages">{adminMessages.length === 0 && <div className="admin-chat-empty"><MessageCircle size={22} /><b>¿Qué quieres mejorar?</b><span>Pide una revisión del tono, respuestas, precios, continuidad o del uso de herramientas.</span></div>}{adminMessages.map((message, index) => <article className={`admin-chat-message ${message.role}`} key={`${message.role}-${index}`}><span>{message.role === 'user' ? 'Tú' : 'Asistente'}</span><div className="admin-chat-message-body">{message.role === 'assistant' ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown> : message.content}</div></article>)}{adminAssistantBusy && <div className="admin-chat-thinking"><i /><i /><i /> Revisando contexto…</div>}</div>
       {adminProposal && <div className="admin-proposal"><div><b>Propuesta lista para revisar</b><span>{configuration ? changedConfigurationLabels(configuration, adminProposal).join(' · ') || 'Sin cambios detectados' : 'Cargando configuración…'}</span></div><button type="button" className="secondary-button" onClick={() => setAdminProposal(null)}>Descartar</button><button type="button" className="primary-button" disabled={!configuration} onClick={() => setProposalReviewOpen(true)}>Revisar propuesta</button></div>}
       <form className="admin-chat-form" onSubmit={(event) => void sendAdminAssistantMessage(event)}><textarea rows={2} maxLength={3000} value={adminMessageDraft} onChange={(event) => setAdminMessageDraft(event.target.value)} placeholder={openAiKeyConfigured ? 'Describe el cambio que necesitas…' : 'Configura primero la API key en Ajustes'} disabled={!openAiKeyConfigured || adminAssistantBusy} /><button type="submit" className="primary-button" disabled={!openAiKeyConfigured || adminAssistantBusy || !adminMessageDraft.trim()} aria-label="Enviar solicitud"><Send size={16} /></button></form>
       <small className="admin-chat-footnote">Las propuestas solo se aplican cuando revisas y publicas los cambios.</small>
