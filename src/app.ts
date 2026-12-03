@@ -9,11 +9,14 @@ import type { createStaffAuthService } from './modules/auth/staff-auth.ts';
 import type { PushDeviceDirectory } from './modules/notifications/push-device-directory.ts';
 import { ordersRoutes } from './modules/orders/orders.routes.ts';
 import { notificationsRoutes } from './modules/notifications/notifications.routes.ts';
+import { agentConfigurationRoutes } from './modules/agent/agent-configuration.routes.ts';
+import type { AgentConfigurationStore } from './modules/agent/agent-configuration.ts';
 
 export interface AdminRoutesOptions {
   db: PrismaClient;
   auth: ReturnType<typeof createStaffAuthService>;
   devices: PushDeviceDirectory;
+  agentConfiguration: AgentConfigurationStore;
 }
 
 export function buildApp(options: WhatsAppOptions, logger = false, conversations?: ConversationRoutesOptions, corsOrigins: readonly string[] = [], admin?: AdminRoutesOptions) {
@@ -23,7 +26,7 @@ export function buildApp(options: WhatsAppOptions, logger = false, conversations
     const origin = request.headers.origin;
     if (origin && allowedOrigins.has(origin)) {
       reply.header('Access-Control-Allow-Origin', origin);
-      reply.header('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+      reply.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       reply.header('Access-Control-Allow-Headers', 'Authorization, Content-Type');
       reply.header('Vary', 'Origin');
     }
@@ -57,6 +60,7 @@ export function buildApp(options: WhatsAppOptions, logger = false, conversations
   if (admin) {
     app.register(ordersRoutes, { db: admin.db, auth: admin.auth });
     app.register(notificationsRoutes, { devices: admin.devices, auth: admin.auth });
+    app.register(agentConfigurationRoutes, { auth: admin.auth, configuration: admin.agentConfiguration });
   }
   return app;
 }

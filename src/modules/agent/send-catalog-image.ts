@@ -16,12 +16,13 @@ type Reservation =
   | { kind: 'lease-lost' };
 
 export function createCatalogImageSender(db: PrismaClient, sendImage: SendImage, imageUrl: string) {
-  const parsedUrl = new URL(imageUrl);
-  if (parsedUrl.protocol !== 'https:') {
-    throw new Error('AGENT_MENU_IMAGE_URL must use HTTPS');
-  }
-
-  return async (job: ClaimedAgentJob, signal: AbortSignal, repeatRequested: boolean) => {
+  return async (job: ClaimedAgentJob, signal: AbortSignal, repeatRequested: boolean, configuredImageUrl = imageUrl) => {
+    if (!configuredImageUrl) return { status: 'failed' as const, reason: 'missing_menu_image_url' };
+    try {
+      if (new URL(configuredImageUrl).protocol !== 'https:') throw new Error();
+    } catch {
+      return { status: 'failed' as const, reason: 'invalid_menu_image_url' };
+    }
     const identity = resolveConversationIdentity(job.message);
     if (!identity) return { status: 'failed' as const, reason: 'missing_recipient' };
 
@@ -80,7 +81,7 @@ export function createCatalogImageSender(db: PrismaClient, sendImage: SendImage,
     }
 
     signal.throwIfAborted();
-    const result = await sendImage(identity, imageUrl, 'Te comparto nuestro menú 😊', signal);
+    const result = await sendImage(identity, configuredImageUrl, 'Te comparto nuestro menú 😊', signal);
     if (result.kind === 'rejected') {
       await db.agentToolExecution.update({
         where: { jobId_action: { jobId: job.id, action } },
@@ -116,7 +117,7 @@ export function createCatalogImageSender(db: PrismaClient, sendImage: SendImage,
             payload: {
               id: result.wamid,
               type: 'image',
-              image: { link: imageUrl, caption: 'Te comparto nuestro menú 😊' },
+              image: { link: configuredImageUrl, caption: 'Te comparto nuestro menú 😊' },
               agent_action: action,
             },
           },

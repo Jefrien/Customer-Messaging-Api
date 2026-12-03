@@ -1,0 +1,126 @@
+const configuredApiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/$/, '');
+const apiBase = configuredApiBase || (import.meta.env.DEV ? '' : 'https://crm.dulcetentaciongt.com');
+const sessionStorageKey = 'crm-admin-session';
+
+export interface ApiPage<T> { items: T[]; nextCursor: string | null }
+export interface ConversationMessage {
+  wamid: string;
+  origin: 'CUSTOMER' | 'WHATSAPP_BUSINESS_APP' | 'CLOUD_API';
+  type: string;
+  sentAt: string | null;
+  receivedAt: string;
+  payload: Record<string, unknown>;
+  deliveryStatus: { status: string; occurredAt: string | null } | null;
+}
+export interface AgentState {
+  status: 'enabled' | 'paused';
+  pausedAt: string | null;
+  resumedAt: string | null;
+  contextResetAfterRowId: string | null;
+}
+export interface Conversation {
+  id: string;
+  peerPhone: string | null;
+  peerUserId: string | null;
+  metaName: string | null;
+  customName: string | null;
+  displayName: string;
+  unread: boolean;
+  latestMessage: Omit<ConversationMessage, 'deliveryStatus'>;
+  agentStatus: AgentState | null;
+}
+export interface CustomerOrder {
+  id: string;
+  reference: string;
+  customerName: string;
+  peerPhone: string | null;
+  requestedAt: string;
+  fulfillment: string;
+  deliveryAddress: string | null;
+  total: number;
+  customerNotes: string | null;
+  status: string;
+  paymentStatus: string;
+  registeredAt: string | null;
+  items: Array<{ id: string; name: string; quantity: number; lineTotal: number }>;
+}
+export interface AgentToolSettings {
+  send_catalog_image: boolean;
+  create_customer_order: boolean;
+  request_human_handoff: true;
+}
+export interface AgentConfiguration {
+  version: number;
+  model: string;
+  instructions: string;
+  knowledge: string;
+  menuImageUrl: string | null;
+  tools: AgentToolSettings;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+export interface AgentConfigurationRevision {
+  version: number;
+  model: string;
+  updatedBy: string | null;
+  createdAt: string;
+}
+export type AgentConfigurationInput = Pick<AgentConfiguration, 'model' | 'instructions' | 'knowledge' | 'menuImageUrl' | 'tools'>;
+
+export function readSession() { return window.sessionStorage.getItem(sessionStorageKey); }
+export function storeSession(token: string) { window.sessionStorage.setItem(sessionStorageKey, token); }
+export function clearSession() { window.sessionStorage.removeItem(sessionStorageKey); }
+
+async function request<T>(path: string, init: RequestInit = {}, token?: string): Promise<T> {
+  const session = token === undefined ? readSession() : token;
+  const response = await fetch(`${apiBase}${path}`, {
+    ...init,
+    headers: {
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(session ? { Authorization: `Bearer ${session}` } : {}),
+      ...init.headers,
+    },
+  });
+  if (response.status === 204) return undefined as T;
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(typeof body.message === 'string' ? body.message : `Error de API (${response.status})`);
+  return body as T;
+}
+
+export const api = {
+  login: (email: string, password: string) => request<{ token: string; user: { id: string; email: string; role: 'ADMIN' } }>(
+    '/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }, '',
+  ),
+  me: () => request<{ id: string; email: string; role: 'ADMIN' }>('/auth/me'),
+  logout: () => request<void>('/auth/logout', { method: 'POST' }),
+  conversations: () => request<ApiPage<Conversation>>('/conversations?limit=100'),
+  messages: (id: string, cursor?: string) => request<ApiPage<ConversationMessage>>(`/conversations/${encodeURIComponent(id)}/messages?limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
+  mediaBlob: async (conversationId: string, wamid: string) => {
+    const token = readSession();
+    const response = await fetch(`${apiBase}/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(wamid)}/media`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!response.ok) throw new Error('No se pudo cargar el archivo');
+    return response.blob();
+  },
+  send: (id: string, text: string) => request<{ wamid: string; status: string }>(`/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify({ text }) }),
+  agent: (id: string) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent`),
+  pauseAgent: (id: string) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent/pause`, { method: 'POST' }),
+  resumeAgent: (id: string) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent`, { method: 'POST' }),
+  resetContext: (id: string) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent/context/reset`, { method: 'POST' }),
+  setContactName: (id: string, name: string | null) => request<{ metaName: string | null; customName: string | null; displayName: string }>(
+    `/conversations/${encodeURIComponent(id)}/contact`, { method: 'PATCH', body: JSON.stringify({ name }) },
+  ),
+  markRead: (id: string, wamid: string) => request<{ status: string }>(`/conversations/${encodeURIComponent(id)}/read`, {
+    method: 'POST', body: JSON.stringify({ wamid }),
+  }),
+  orders: (view: 'pending' | 'registered') => request<{ items: CustomerOrder[] }>(`/orders?view=${view}`),
+  registerOrder: (id: string) => request<CustomerOrder>(`/orders/${encodeURIComponent(id)}/register`, { method: 'PATCH' }),
+  agentConfiguration: () => request<{ current: AgentConfiguration; history: AgentConfigurationRevision[] }>('/admin/agent/config'),
+  publishAgentConfiguration: (expectedVersion: number, input: AgentConfigurationInput) => request<{ current: AgentConfiguration; history: AgentConfigurationRevision[] }>('/admin/agent/config', {
+    method: 'PUT', body: JSON.stringify({ expectedVersion, ...input }),
+  }),
+  restoreAgentConfiguration: (version: number, expectedVersion: number) => request<{ current: AgentConfiguration; history: AgentConfigurationRevision[] }>(
+    `/admin/agent/config/versions/${version}/restore`, { method: 'POST', body: JSON.stringify({ expectedVersion }) },
+  ),
+};

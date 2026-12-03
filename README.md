@@ -38,7 +38,7 @@ Cada modelo deduplica reintentos y permite guardar estados o cambios que lleguen
 
 ## Deploy a CloudPanel
 
-En GitHub, crea estos cuatro secretos en **Settings → Secrets and variables → Actions**.
+En GitHub, crea estos secretos en **Settings → Secrets and variables → Actions**. `SSH_HOST` es la misma IP para ambos sitios; cada sitio usa su propio usuario, contraseña y ruta.
 
 | Secreto | Valor |
 | --- | --- |
@@ -46,8 +46,11 @@ En GitHub, crea estos cuatro secretos en **Settings → Secrets and variables �
 | `SSH_USER` | Usuario SSH del sitio |
 | `SSH_PASSWORD` | Contraseña SSH del usuario |
 | `SSH_PATH` | Directorio absoluto del sitio, por ejemplo `/home/usuario/htdocs/api.example.com` |
+| `PANEL_SSH_USER` | Usuario SSH del sitio estático del dashboard |
+| `PANEL_SSH_PASSWORD` | Contraseña SSH de ese usuario |
+| `PANEL_SSH_PATH` | Raíz estática del dashboard, por ejemplo `/home/usuario/htdocs/panel.example.com` |
 
-Cada push a `main` inicia el deploy. También puedes ejecutarlo desde **Actions → Deploy dist to CloudPanel → Run workflow**. El workflow compila con Node.js 24 y empaqueta las dependencias de producción, Prisma CLI y el historial de migraciones. Sube el paquete a un directorio temporal del sitio por SSH en el puerto 22. Ejecuta `prisma migrate deploy` con el `.env` del sitio y, si termina bien, publica el build en `SSH_PATH/dist/` y reinicia PM2. El usuario necesita permiso de escritura y el servidor debe tener `rsync`. Cada runner acepta la clave que presenta el servidor en su primera conexión.
+Cada push a `main` inicia el deploy de la API y el dashboard. También puedes ejecutarlo desde **Actions → Deploy dist to CloudPanel → Run workflow**. El workflow compila la API con Node.js 24 y empaqueta las dependencias de producción, Prisma CLI y las migraciones. Ejecuta `prisma migrate deploy` con el `.env` del sitio, publica la API en `SSH_PATH/dist/` y reinicia PM2. Después compila `apps/dashboard` y copia sus archivos estáticos a `PANEL_SSH_PATH`; el panel no necesita Node ni PM2. Ambos usuarios necesitan acceso SSH por el puerto 22 y permiso de escritura en sus respectivas rutas; el servidor debe tener `rsync`.
 
 Para ejecutar la API, el servidor debe tener Node.js 24 o superior y el `.env` configurado en `SSH_PATH`. El usuario de MySQL indicado en `DATABASE_URL` necesita permisos para aplicar las migraciones. Para registrarlo por primera vez, ejecuta estos comandos desde el directorio del sitio con el mismo usuario SSH del deploy y con `dist/` disponible.
 
@@ -108,6 +111,19 @@ La app incluye bandeja de conversaciones y una sección **Pedidos** con listas d
 4. Despliega y reinicia API y worker. Cada administrador activa las notificaciones desde **Ajustes** en su dispositivo Android. Al abrir un aviso, la app abre la conversación correspondiente.
 
 La app Android debe volver a compilarse y distribuirse después de agregar `google-services.json`. No guardes el JSON de la cuenta de servicio en el repositorio ni dentro del APK.
+
+## Dashboard administrativo
+
+El dashboard de escritorio está en `apps/dashboard`. Usa las mismas cuentas de administrador, conversaciones, contactos y pedidos de la API. Para ejecutarlo localmente, usa Node.js 24 y pnpm 12.25.1:
+
+```sh
+pnpm --dir apps/dashboard install --frozen-lockfile
+pnpm --dir apps/dashboard dev
+```
+
+Vite escucha en `http://localhost:5174` y reenvía las rutas de API a `VITE_API_PROXY_TARGET` (por defecto, el CRM de producción). El build usa la API de `https://crm.dulcetentaciongt.com`. Si publicas el panel en otro origen, agrega ese origen a `CRM_ALLOWED_ORIGINS` en el `.env` de la API y reinicia `customer-messaging-api`; por ejemplo, incluye `https://panel.dulcetentaciongt.com`.
+
+En **Agente** puedes editar las instrucciones adicionales, conocimiento, modelo, enlace del menú y herramientas permitidas. Cada publicación se aplica al siguiente mensaje y guarda una versión; restaurar una versión crea una nueva publicación. Las reglas de seguridad y la lógica tipada de las herramientas se mantienen en el servidor. La primera configuración importa `negocio.md` una vez como conocimiento inicial; desde entonces, el agente lee la versión de MySQL.
 
 ### Imágenes y audios
 

@@ -14,6 +14,7 @@ import { resolveConversationIdentity } from './modules/conversations/conversatio
 import { createPushDeviceDirectory } from './modules/notifications/push-device-directory.ts';
 import { createFirebaseFcmSender } from './modules/notifications/firebase-fcm.ts';
 import { runPushNotificationWorker } from './modules/notifications/push-notification-worker.ts';
+import { createAgentConfigurationStore, defaultAgentToolSettings, loadLegacyAgentKnowledge } from './modules/agent/agent-configuration.ts';
 
 const {
   DATABASE_URL: databaseUrl,
@@ -67,6 +68,13 @@ if (agentEnabled === 'true' && !metaAccessToken) {
 }
 
 const db = createPrismaClient(databaseUrl);
+const agentConfiguration = createAgentConfigurationStore(db, async () => ({
+  model: agentModel,
+  instructions: '',
+  knowledge: await loadLegacyAgentKnowledge(),
+  menuImageUrl: AGENT_MENU_IMAGE_URL || null,
+  tools: defaultAgentToolSettings,
+}));
 const pushDevices = createPushDeviceDirectory(db);
 const redis = redisUrl ? createRedisWorkerSignal(redisUrl) : undefined;
 const paymentDetails = [
@@ -118,7 +126,7 @@ try {
     agentTask = runAgentWorker({
       queue: createAgentQueue(db, new Date(), agentTestMode === 'true' ? normalizedTestPhoneNumber : undefined),
       agent: createOpenAIAgent({
-        apiKey: openAiApiKey!, db, model: agentModel, paymentDetails, sendCatalogImage,
+        apiKey: openAiApiKey!, db, model: agentModel, paymentDetails, sendCatalogImage, configuration: agentConfiguration,
         onThinking: markIncomingReadAndType && (async (message) => {
           const marked = await markIncomingReadAndType(message.phoneNumberId, message.id, true);
           if (!marked) {

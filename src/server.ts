@@ -11,6 +11,7 @@ import { createPrismaClient } from './infrastructure/prisma.ts';
 import { createMessageRepository } from './modules/conversations/prisma-message-repository.ts';
 import { buildApp } from './app.ts';
 import { createStaffAuthService } from './modules/auth/staff-auth.ts';
+import { createAgentConfigurationStore, defaultAgentToolSettings, loadLegacyAgentKnowledge } from './modules/agent/agent-configuration.ts';
 
 const {
   META_WEBHOOK_VERIFY_TOKEN: verifyToken,
@@ -22,6 +23,8 @@ const {
   REDIS_URL: redisUrl,
   AGENT_QUEUE_ENABLED: agentQueueEnabled,
   PUSH_NOTIFICATIONS_ENABLED: pushNotificationsEnabled = 'false',
+  AGENT_MODEL: agentModel = 'gpt-6-luna',
+  AGENT_MENU_IMAGE_URL: agentMenuImageUrl = 'https://dulcetentaciongt.com/wp-content/uploads/2026/08/Menus-Nuevos.png',
   CRM_ALLOWED_ORIGINS: allowedOrigins = 'capacitor://localhost,https://localhost,http://localhost,http://localhost:5173',
   HOST: host = '127.0.0.1',
   PORT = '3000',
@@ -48,6 +51,13 @@ const reader = createConversationReader(db);
 const contacts = createPrismaContactDirectory(db);
 const media = metaAccessToken ? createWhatsAppMediaLibrary(metaAccessToken, whatsappMediaDirectory || undefined) : undefined;
 const staffAuth = createStaffAuthService(db);
+const agentConfiguration = createAgentConfigurationStore(db, async () => ({
+  model: agentModel,
+  instructions: '',
+  knowledge: await loadLegacyAgentKnowledge(),
+  menuImageUrl: agentMenuImageUrl || null,
+  tools: defaultAgentToolSettings,
+}));
 const pushDevices = createPushDeviceDirectory(db);
 const messageQueues = {
   agentEnabled: agentQueueEnabled === 'true',
@@ -69,7 +79,7 @@ const app = buildApp({
   handleEvent: handleWebhookEvent,
 }, true, { reader, contacts, media, token: conversationsToken, auth: staffAuth, send, markRead, agentControl },
 allowedOrigins.split(',').map((origin) => origin.trim()).filter(Boolean),
-{ db, auth: staffAuth, devices: pushDevices });
+{ db, auth: staffAuth, devices: pushDevices, agentConfiguration });
 
 app.addHook('onClose', async () => { await db.$disconnect(); });
 

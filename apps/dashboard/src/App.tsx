@@ -1,0 +1,464 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  Activity, ArrowLeft, Bot, Check, CheckCheck, ChevronRight,
+  ClipboardList, Clock3, FileText, Image as ImageIcon, Inbox, LogOut, MessageCircle,
+  MoreHorizontal, Pencil, Phone, Plus, RotateCcw, Search, Send, ShieldCheck, Sparkles,
+  UserRound, Users, WandSparkles, X,
+} from 'lucide-react';
+import {
+  api, clearSession, readSession, storeSession, type AgentConfiguration, type AgentConfigurationRevision,
+  type AgentState, type Conversation, type ConversationMessage, type CustomerOrder,
+} from './lib/api';
+
+type AdminUser = { id: string; email: string; role: 'ADMIN' };
+type Page = 'inbox' | 'contacts' | 'orders' | 'agent';
+type OrderView = 'pending' | 'registered';
+
+function initials(value: string) {
+  return value.trim().split(/[\s@]+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join('') || 'C';
+}
+
+function timeLabel(value: string | null) {
+  if (!value) return '';
+  const date = new Date(value);
+  return date.toDateString() === new Date().toDateString()
+    ? date.toLocaleTimeString('es-GT', { hour: '2-digit', minute: '2-digit' })
+    : date.toLocaleDateString('es-GT', { day: '2-digit', month: 'short' });
+}
+
+function messageText(message: ConversationMessage | Conversation['latestMessage']) {
+  const text = message.payload.text;
+  if (typeof text === 'object' && text !== null && !Array.isArray(text)) {
+    const body = (text as Record<string, unknown>).body;
+    if (typeof body === 'string') return body;
+  }
+  if (typeof message.payload.body === 'string') return message.payload.body;
+  const labels: Record<string, string> = { image: 'Imagen', audio: 'Nota de voz', video: 'Video', document: 'Documento', sticker: 'Sticker' };
+  return labels[message.type] ?? 'Mensaje';
+}
+
+function Login({ onLogin }: { onLogin: (user: AdminUser, token: string) => void }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const session = await api.login(email, password);
+      storeSession(session.token);
+      onLogin(session.user, session.token);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'No se pudo iniciar sesión');
+    } finally { setBusy(false); }
+  }
+
+  return <main className="login-page"><section className="login-card">
+    <div className="brand-symbol">dt<span /></div><p className="overline">DULCE TENTACIÓN · CRM</p>
+    <h1>Tu negocio,<br /><em>en perspectiva.</em></h1>
+    <p className="login-copy">Ingresa con tu cuenta de administrador para abrir el panel.</p>
+    <form onSubmit={(event) => void submit(event)}>
+      <label>Correo electrónico<input autoComplete="username" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></label>
+      <label>Contraseña<input autoComplete="current-password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
+      {error && <p className="inline-error">{error}</p>}
+      <button className="primary-button full" disabled={busy}>{busy ? 'Entrando…' : 'Entrar al panel'}<ChevronRight size={17} /></button>
+    </form>
+    <p className="secure-caption"><ShieldCheck size={14} /> Acceso privado para administradores</p>
+  </section></main>;
+}
+
+function Media({ conversationId, message, onOpenImage, onImageLoad }: { conversationId: string; message: ConversationMessage; onOpenImage: (url: string) => void; onImageLoad: () => void }) {
+  const [url, setUrl] = useState('');
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    let objectUrl = '';
+    void api.mediaBlob(conversationId, message.wamid).then((blob) => {
+      objectUrl = URL.createObjectURL(blob);
+      if (active) setUrl(objectUrl);
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [conversationId, message.wamid]);
+  if (failed) return <div className="media-fallback">No se pudo cargar el archivo</div>;
+  if (!url) return <div className="media-fallback">Cargando medio…</div>;
+  if (message.type === 'audio') return <audio className="audio-player" controls preload="metadata" src={url} />;
+  if (message.type === 'image') return <button className="image-preview-button" type="button" onClick={() => onOpenImage(url)} aria-label="Ver imagen en grande"><img className="message-image" src={url} alt="Imagen enviada por WhatsApp" onLoad={onImageLoad} /></button>;
+  return <a className="file-link" href={url} target="_blank" rel="noreferrer"><FileText size={16} /> Abrir archivo</a>;
+}
+
+function EmptyState({ icon: Icon, title, detail }: { icon: typeof Inbox; title: string; detail: string }) {
+  return <div className="empty-state"><div className="empty-mark"><Icon size={21} /></div><strong>{title}</strong><span>{detail}</span></div>;
+}
+
+export function App() {
+  const [user, setUser] = useState<AdminUser | null>(null);
+  const [ready, setReady] = useState(false);
+  const [page, setPage] = useState<Page>('inbox');
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<ConversationMessage[]>([]);
+  const [messageCursor, setMessageCursor] = useState<string | null>(null);
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
+  const [agentState, setAgentState] = useState<AgentState | null>(null);
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<'all' | 'unread' | 'agent' | 'team'>('all');
+  const [draft, setDraft] = useState('');
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [contactEdit, setContactEdit] = useState<Conversation | null>(null);
+  const [contactName, setContactName] = useState('');
+  const [savingContact, setSavingContact] = useState(false);
+  const [orderView, setOrderView] = useState<OrderView>('pending');
+  const [orders, setOrders] = useState<CustomerOrder[]>([]);
+  const [loadingOrders, setLoadingOrders] = useState(false);
+  const [registeringOrder, setRegisteringOrder] = useState<string | null>(null);
+  const [configuration, setConfiguration] = useState<AgentConfiguration | null>(null);
+  const [configurationDraft, setConfigurationDraft] = useState<AgentConfiguration | null>(null);
+  const [history, setHistory] = useState<AgentConfigurationRevision[]>([]);
+  const [loadingConfiguration, setLoadingConfiguration] = useState(false);
+  const [savingConfiguration, setSavingConfiguration] = useState(false);
+  const [restoringVersion, setRestoringVersion] = useState<number | null>(null);
+  const [mobileChatOpen, setMobileChatOpen] = useState(false);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
+  const lastReadWamid = useRef(new Map<string, string>());
+  const historyRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+  const preserveScrollRef = useRef<{ height: number; top: number } | null>(null);
+
+  useEffect(() => {
+    if (!imagePreviewUrl) return;
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setImagePreviewUrl(null); };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [imagePreviewUrl]);
+
+  const selected = conversations.find((conversation) => conversation.id === selectedId) ?? null;
+  const unreadCount = conversations.filter((conversation) => conversation.unread).length;
+  const configurationDirty = Boolean(configuration && configurationDraft && (
+    configuration.version !== configurationDraft.version ||
+    configuration.model !== configurationDraft.model ||
+    configuration.instructions !== configurationDraft.instructions ||
+    configuration.knowledge !== configurationDraft.knowledge ||
+    configuration.menuImageUrl !== configurationDraft.menuImageUrl ||
+    JSON.stringify(configuration.tools) !== JSON.stringify(configurationDraft.tools)
+  ));
+  const filteredConversations = useMemo(() => conversations.filter((conversation) => {
+    const query = search.trim().toLocaleLowerCase();
+    const matchesQuery = !query || `${conversation.displayName} ${conversation.peerPhone ?? ''} ${conversation.peerUserId ?? ''} ${messageText(conversation.latestMessage)}`.toLocaleLowerCase().includes(query);
+    const matchesFilter = filter === 'all' || (filter === 'unread' ? conversation.unread : filter === 'agent' ? conversation.agentStatus?.status !== 'paused' : conversation.agentStatus?.status === 'paused');
+    return matchesQuery && matchesFilter;
+  }), [conversations, filter, search]);
+
+  const refreshConversations = useCallback(async () => {
+    setConversations((await api.conversations()).items);
+  }, []);
+
+  const refreshMessages = useCallback(async (id: string, spinner = false) => {
+    if (spinner) setLoadingMessages(true);
+    try {
+      const [pageResult, state] = await Promise.all([api.messages(id), api.agent(id).catch(() => null)]);
+      const orderedMessages = pageResult.items.slice().reverse();
+      const history = historyRef.current;
+      if (spinner) stickToBottomRef.current = true;
+      else if (history) stickToBottomRef.current = history.scrollHeight - history.scrollTop - history.clientHeight < 100;
+      setMessages((current) => {
+        const latestIds = new Set(orderedMessages.map((message) => message.wamid));
+        return [...current.filter((message) => !latestIds.has(message.wamid)), ...orderedMessages];
+      });
+      setMessageCursor(pageResult.nextCursor);
+      setAgentState(state);
+      const lastIncoming = pageResult.items.find((message) => message.origin === 'CUSTOMER');
+      if (lastIncoming && lastReadWamid.current.get(id) !== lastIncoming.wamid) {
+        void api.markRead(id, lastIncoming.wamid).then(() => {
+          lastReadWamid.current.set(id, lastIncoming.wamid);
+          return refreshConversations();
+        }).catch(() => undefined);
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'No se pudo cargar la conversación');
+    } finally { if (spinner) setLoadingMessages(false); }
+  }, [refreshConversations]);
+
+  const loadOlderMessages = useCallback(async () => {
+    if (!selectedId || !messageCursor || loadingOlderMessages) return;
+    const history = historyRef.current;
+    if (history) preserveScrollRef.current = { height: history.scrollHeight, top: history.scrollTop };
+    setLoadingOlderMessages(true);
+    try {
+      const pageResult = await api.messages(selectedId, messageCursor);
+      setMessages((current) => {
+        const existing = new Set(current.map((message) => message.wamid));
+        const older = pageResult.items.slice().reverse().filter((message) => !existing.has(message.wamid));
+        return [...older, ...current];
+      });
+      setMessageCursor(pageResult.nextCursor);
+      stickToBottomRef.current = false;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'No se pudo cargar el historial anterior');
+      preserveScrollRef.current = null;
+    } finally { setLoadingOlderMessages(false); }
+  }, [selectedId, messageCursor, loadingOlderMessages]);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        if (readSession()) setUser(await api.me());
+      } catch { clearSession(); }
+      setReady(true);
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    let mounted = true;
+    const refresh = async () => {
+      try { await refreshConversations(); }
+      catch (reason) { if (mounted) setError(reason instanceof Error ? reason.message : 'No se pudo actualizar la bandeja'); }
+    };
+    void refresh();
+    const interval = window.setInterval(() => { void refresh(); }, 7000);
+    return () => { mounted = false; window.clearInterval(interval); };
+  }, [user, refreshConversations]);
+
+  useEffect(() => {
+    if (page !== 'inbox' || !selectedId || !user) return;
+    void refreshMessages(selectedId, true);
+    const interval = window.setInterval(() => { void refreshMessages(selectedId); }, 5000);
+    return () => window.clearInterval(interval);
+  }, [page, selectedId, user, refreshMessages]);
+
+  useLayoutEffect(() => {
+    const history = historyRef.current;
+    if (!history) return;
+    const previous = preserveScrollRef.current;
+    if (previous) {
+      history.scrollTop = previous.top + history.scrollHeight - previous.height;
+      preserveScrollRef.current = null;
+    } else if (stickToBottomRef.current) {
+      history.scrollTop = history.scrollHeight;
+      stickToBottomRef.current = false;
+    }
+  }, [messages, selectedId]);
+
+  useEffect(() => {
+    if (!notice && !error) return;
+    const timeout = window.setTimeout(() => { setNotice(''); setError(''); }, 3200);
+    return () => window.clearTimeout(timeout);
+  }, [notice, error]);
+
+  const loadOrders = useCallback(async (view: OrderView) => {
+    setLoadingOrders(true);
+    try { setOrders((await api.orders(view)).items); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudieron cargar los pedidos'); }
+    finally { setLoadingOrders(false); }
+  }, []);
+
+  useEffect(() => { if (page === 'orders' && user) void loadOrders(orderView); }, [page, orderView, user, loadOrders]);
+
+  const loadConfiguration = useCallback(async () => {
+    setLoadingConfiguration(true);
+    try {
+      const result = await api.agentConfiguration();
+      setConfiguration(result.current);
+      setConfigurationDraft(result.current);
+      setHistory(result.history);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo cargar la configuración'); }
+    finally { setLoadingConfiguration(false); }
+  }, []);
+
+  useEffect(() => { if (page === 'agent' && user) void loadConfiguration(); }, [page, user, loadConfiguration]);
+
+  function openConversation(conversation: Conversation) {
+    setSelectedId(conversation.id);
+    setMobileChatOpen(true);
+    setPage('inbox');
+    setMessages([]);
+    setMessageCursor(null);
+    setImagePreviewUrl(null);
+    stickToBottomRef.current = true;
+    preserveScrollRef.current = null;
+    setError('');
+  }
+
+  async function sendMessage(event: FormEvent) {
+    event.preventDefault();
+    const text = draft.trim();
+    if (!selectedId || !text || sending) return;
+    setSending(true);
+    try {
+      await api.send(selectedId, text);
+      setDraft('');
+      await Promise.all([refreshMessages(selectedId), refreshConversations()]);
+      setNotice('Mensaje enviado · el equipo tomó el control de este chat');
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo enviar el mensaje'); }
+    finally { setSending(false); }
+  }
+
+  async function toggleAgent() {
+    if (!selectedId) return;
+    try {
+      const state = agentState?.status === 'paused' ? await api.resumeAgent(selectedId) : await api.pauseAgent(selectedId);
+      setAgentState(state);
+      await refreshConversations();
+      setNotice(state.status === 'paused' ? 'Agente pausado en esta conversación' : 'Agente reactivado en esta conversación');
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo cambiar el agente'); }
+  }
+
+  async function resetContext() {
+    if (!selectedId) return;
+    try { setAgentState(await api.resetContext(selectedId)); setNotice('Contexto del agente reiniciado'); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo reiniciar el contexto'); }
+  }
+
+  function beginContactEdit(conversation: Conversation) {
+    setContactEdit(conversation);
+    setContactName(conversation.customName ?? '');
+  }
+
+  async function saveContact(event: FormEvent) {
+    event.preventDefault();
+    if (!contactEdit || savingContact) return;
+    setSavingContact(true);
+    try {
+      const result = await api.setContactName(contactEdit.id, contactName.trim() || null);
+      setConversations((current) => current.map((conversation) => conversation.id === contactEdit.id ? { ...conversation, ...result } : conversation));
+      setContactEdit(null);
+      setNotice(result.customName ? 'Nombre de contacto actualizado' : 'Se restauró el nombre de WhatsApp');
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo guardar el contacto'); }
+    finally { setSavingContact(false); }
+  }
+
+  async function registerOrder(order: CustomerOrder) {
+    setRegisteringOrder(order.id);
+    try {
+      await api.registerOrder(order.id);
+      setNotice('Pedido movido a Registrados');
+      await loadOrders(orderView);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo actualizar el pedido'); }
+    finally { setRegisteringOrder(null); }
+  }
+
+  async function publishConfiguration(event: FormEvent) {
+    event.preventDefault();
+    if (!configuration || !configurationDraft || savingConfiguration) return;
+    setSavingConfiguration(true);
+    try {
+      const result = await api.publishAgentConfiguration(configuration.version, {
+        model: configurationDraft.model.trim(),
+        instructions: configurationDraft.instructions,
+        knowledge: configurationDraft.knowledge,
+        menuImageUrl: configurationDraft.menuImageUrl?.trim() || null,
+        tools: configurationDraft.tools,
+      });
+      setConfiguration(result.current);
+      setConfigurationDraft(result.current);
+      setHistory(result.history);
+      setNotice(`Configuración publicada · versión ${result.current.version}`);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo publicar la configuración'); }
+    finally { setSavingConfiguration(false); }
+  }
+
+  async function restoreConfiguration(revision: AgentConfigurationRevision) {
+    if (!configuration || restoringVersion !== null) return;
+    setRestoringVersion(revision.version);
+    try {
+      const result = await api.restoreAgentConfiguration(revision.version, configuration.version);
+      setConfiguration(result.current);
+      setConfigurationDraft(result.current);
+      setHistory(result.history);
+      setNotice(`Se restauró la versión ${revision.version} como versión ${result.current.version}`);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo restaurar la versión'); }
+    finally { setRestoringVersion(null); }
+  }
+
+  async function logout() {
+    try { await api.logout(); } catch { /* The session can already have expired. */ }
+    clearSession();
+    setUser(null);
+    setSelectedId(null);
+    setConversations([]);
+  }
+
+  if (!ready) return <div className="loading-screen"><div className="brand-symbol">dt<span /></div><span>Cargando CRM…</span></div>;
+  if (!user) return <Login onLogin={(next) => setUser(next)} />;
+
+  const navItems: Array<{ key: Page; label: string; icon: typeof Inbox; count?: number }> = [
+    { key: 'inbox', label: 'Bandeja', icon: Inbox, count: unreadCount },
+    { key: 'contacts', label: 'Contactos', icon: Users, count: conversations.length },
+    { key: 'orders', label: 'Pedidos', icon: ClipboardList },
+    { key: 'agent', label: 'Agente', icon: WandSparkles },
+  ];
+
+  return <main className={`dashboard ${page === 'inbox' && mobileChatOpen ? 'mobile-chat-open' : ''}`}>
+    <aside className="rail">
+      <div className="rail-brand"><div className="brand-symbol">dt<span /></div><div><b>dulce<span>·</span>CRM</b><small>CONTROL ROOM</small></div></div>
+      <div className="rail-label">ESPACIO DE TRABAJO</div>
+      <nav className="primary-nav" aria-label="Navegación principal">
+        {navItems.map(({ key, label, icon: Icon, count }) => <button key={key} className={page === key ? 'active' : ''} onClick={() => { setPage(key); setMobileChatOpen(false); if (key === 'contacts') setFilter('all'); }}><Icon size={17} /><span>{label}</span>{count ? <i>{count > 99 ? '99+' : count}</i> : null}</button>)}
+      </nav>
+      <div className="rail-spacer" />
+      <div className="rail-status"><span className="status-light" /><span>API conectada</span><Activity size={14} /></div>
+      <div className="rail-user"><div className="user-badge">{initials(user.email)}</div><div className="rail-user-copy"><strong>{user.email.split('@')[0]}</strong><span>Administrador</span></div><button onClick={() => void logout()} aria-label="Cerrar sesión" title="Cerrar sesión"><LogOut size={16} /></button></div>
+    </aside>
+
+    {page === 'inbox' && <>
+      <section className="conversation-column">
+        <header className="page-heading"><div><span className="eyebrow">ATENCIÓN AL CLIENTE</span><h1>Bandeja</h1></div><button className="icon-button" title="Actualizar" onClick={() => void refreshConversations()}><RotateCcw size={16} /></button></header>
+        <label className="search-input"><Search size={16} /><input placeholder="Buscar chats o mensajes" value={search} onChange={(event) => setSearch(event.target.value)} /><kbd>⌘ K</kbd></label>
+        <div className="conversation-filters">
+          {([['all', 'Todos'], ['unread', 'Nuevos'], ['agent', 'Agente'], ['team', 'Equipo']] as const).map(([key, label]) => <button key={key} className={filter === key ? 'selected' : ''} onClick={() => setFilter(key)}>{label}{key === 'unread' && unreadCount > 0 ? <b>{unreadCount}</b> : null}</button>)}
+        </div>
+        <div className="column-label"><span>CONVERSACIONES RECIENTES</span><span>{filteredConversations.length}</span></div>
+        <div className="conversation-rows">
+          {filteredConversations.length === 0 ? <EmptyState icon={MessageCircle} title={search ? 'Sin resultados' : 'Todo está al día'} detail={search ? 'Prueba buscar por otro nombre o teléfono.' : 'Las conversaciones nuevas aparecerán aquí.'} /> : filteredConversations.map((conversation, index) => <button key={conversation.id} className={`conversation-card ${selectedId === conversation.id ? 'current' : ''}`} onClick={() => openConversation(conversation)}>
+            <div className={`person-avatar tone-${index % 5}`}>{initials(conversation.displayName)}{conversation.unread && <i />}</div>
+            <div className="conversation-card-content"><div className="conversation-card-top"><strong>{conversation.displayName}</strong><time>{timeLabel(conversation.latestMessage.sentAt ?? conversation.latestMessage.receivedAt)}</time></div><div className="conversation-preview"><span>{messageText(conversation.latestMessage)}</span>{conversation.unread && <b />}</div><div className="conversation-card-meta"><span className={conversation.agentStatus?.status === 'paused' ? 'team-tag' : 'agent-tag'}>{conversation.agentStatus?.status === 'paused' ? 'EQUIPO' : 'AGENTE'}</span><span>{conversation.peerPhone || conversation.peerUserId}</span></div></div>
+          </button>)}
+        </div>
+      </section>
+
+      <section className="chat-workspace">
+        {!selected ? <div className="chat-welcome"><div className="welcome-symbol"><MessageCircle size={32} /><span><Sparkles size={16} /></span></div><span className="eyebrow">CRM · DULCE TENTACIÓN</span><h2>Conversaciones<br /><em>conectadas.</em></h2><p>Selecciona un chat para ver el historial, responder y administrar al agente.</p><div className="welcome-metrics"><div><b>{conversations.length}</b><span>conversaciones</span></div><i /><div><b>{unreadCount}</b><span>por atender</span></div></div></div> : <>
+          <header className="chat-header"><button className="mobile-back icon-button" onClick={() => setMobileChatOpen(false)} aria-label="Volver a la bandeja"><ArrowLeft size={19} /></button><div className="person-avatar tone-1 large-avatar">{initials(selected.displayName)}</div><div className="chat-heading-copy"><strong>{selected.displayName}</strong><span><Phone size={12} />{selected.peerPhone || selected.peerUserId || 'WhatsApp'}</span></div><span className="chat-channel"><span /> WhatsApp conectado</span><button className="icon-button"><MoreHorizontal size={19} /></button></header>
+          {agentState?.status === 'paused' && <div className="takeover-notice"><div><UserRound size={15} /><span><b>El equipo tiene el control</b><small>El agente está pausado para esta conversación.</small></span></div><button onClick={() => void toggleAgent()}>Reactivar</button></div>}
+          <div className="message-history" ref={historyRef} onScroll={(event) => { if (event.currentTarget.scrollTop < 100) void loadOlderMessages(); }}><div className="history-date">MENSAJES RECIENTES</div>{loadingOlderMessages && <div className="history-loading">Cargando mensajes anteriores…</div>}{loadingMessages ? <div className="history-loading">Cargando historial…</div> : messages.length === 0 ? <EmptyState icon={MessageCircle} title="Aún no hay mensajes" detail="Los mensajes aparecerán aquí cuando estén disponibles." /> : messages.map((message) => {
+            const outgoing = message.origin !== 'CUSTOMER';
+            return <div key={message.wamid} className={`message-row ${outgoing ? 'outgoing' : 'incoming'}`}><div className="message-bubble">{!outgoing && <span className="message-author">{selected.displayName}</span>}{['image', 'audio'].includes(message.type) ? <Media conversationId={selected.id} message={message} onOpenImage={setImagePreviewUrl} onImageLoad={() => { if (message.wamid === messages.at(-1)?.wamid && historyRef.current) historyRef.current.scrollTop = historyRef.current.scrollHeight; }} /> : <p>{messageText(message)}</p>}{typeof message.payload.caption === 'string' && <small className="media-caption">{message.payload.caption}</small>}<footer><time>{timeLabel(message.sentAt ?? message.receivedAt)}</time>{outgoing && <CheckCheck size={13} />}</footer></div></div>;
+          })}<div aria-hidden="true" /></div>
+          <div className="reply-area"><div className="reply-context"><span><ShieldCheck size={13} /> Respondes como administrador</span><span>Enviar toma el control del agente</span></div><form className="reply-box" onSubmit={(event) => void sendMessage(event)}><button type="button" aria-label="Adjuntar archivo" title="Adjuntos multimedia disponibles en el historial"><Plus size={19} /></button><textarea rows={1} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder="Escribe una respuesta…" /><button type="submit" className="send-button" disabled={sending || !draft.trim()} aria-label="Enviar mensaje"><Send size={17} /></button></form></div>
+        </>}
+      </section>
+
+      <aside className="detail-panel">{selected ? <>
+        <div className="detail-heading"><span>DETALLES DEL CONTACTO</span><button onClick={() => beginContactEdit(selected)} aria-label="Editar contacto"><Pencil size={15} /></button></div>
+        <div className="contact-profile"><div className="person-avatar tone-2 profile-avatar">{initials(selected.displayName)}</div><h2>{selected.displayName}</h2><span>{selected.peerPhone || selected.peerUserId || 'Sin teléfono disponible'}</span><button onClick={() => beginContactEdit(selected)}><Pencil size={13} /> Editar nombre</button></div>
+        <div className="detail-divider" />
+        <div className="detail-section"><div className="section-title"><span>ASISTENTE</span><span className={`agent-state-pill ${agentState?.status === 'paused' ? 'paused' : ''}`}><i />{agentState?.status === 'paused' ? 'Pausado' : 'Activo'}</span></div><p>{agentState?.status === 'paused' ? 'Las respuestas automáticas están detenidas.' : 'El agente puede responder a los mensajes entrantes.'}</p><button className="control-button" onClick={() => void toggleAgent()}><Bot size={15} />{agentState?.status === 'paused' ? 'Reactivar agente' : 'Pausar agente'}</button><button className="text-control" onClick={() => void resetContext()}><RotateCcw size={14} /> Reiniciar contexto</button></div>
+        <div className="detail-divider" />
+        <div className="detail-section"><span className="section-eyebrow">CUENTA</span><div className="info-line"><span>Canal</span><b>WhatsApp</b></div><div className="info-line"><span>Número</span><b>{selected.peerPhone || 'No disponible'}</b></div><div className="info-line"><span>Contacto de Meta</span><b>{selected.metaName || 'Sin nombre'}</b></div><div className="info-line"><span>Origen reciente</span><b>{selected.latestMessage.origin === 'CUSTOMER' ? 'Cliente' : selected.latestMessage.origin === 'WHATSAPP_BUSINESS_APP' ? 'App Business' : 'CRM'}</b></div></div>
+      </> : <EmptyState icon={Users} title="Ficha de contacto" detail="Selecciona una conversación para consultar y editar los datos del contacto." />}</aside>
+    </>}
+
+    {page === 'contacts' && <section className="page-workspace contacts-page"><header className="page-heading"><div><span className="eyebrow">DIRECTORIO DEL CRM</span><h1>Contactos</h1><p>Administra los nombres que ve todo el equipo.</p></div><div className="page-count"><Users size={17} />{conversations.length} contactos</div></header><label className="search-input contacts-search"><Search size={16} /><input placeholder="Buscar por nombre o teléfono" value={search} onChange={(event) => setSearch(event.target.value)} /></label><div className="contact-table"><div className="table-head"><span>CONTACTO</span><span>TELÉFONO / BSUID</span><span>ÚLTIMO MENSAJE</span><span>ESTADO</span><span /></div>{filteredConversations.map((conversation, index) => <div className="contact-row" key={conversation.id}><div className="contact-table-person"><div className={`person-avatar tone-${index % 5}`}>{initials(conversation.displayName)}</div><span><b>{conversation.displayName}</b><small>{conversation.customName ? 'Nombre personalizado' : conversation.metaName ? 'Nombre de WhatsApp' : 'Sin nombre de perfil'}</small></span></div><span className="table-secondary">{conversation.peerPhone || conversation.peerUserId || '—'}</span><span className="table-secondary">{timeLabel(conversation.latestMessage.sentAt ?? conversation.latestMessage.receivedAt)}</span><span className={`contact-state ${conversation.unread ? 'new' : ''}`}>{conversation.unread ? 'Por atender' : 'Al día'}</span><button className="table-edit" onClick={() => beginContactEdit(conversation)}><Pencil size={14} /> Editar</button></div>)}{filteredConversations.length === 0 && <EmptyState icon={Users} title="No hay contactos" detail="Los contactos aparecen con sus conversaciones." />}</div></section>}
+
+    {page === 'orders' && <section className="page-workspace orders-page"><header className="page-heading"><div><span className="eyebrow">SEGUIMIENTO</span><h1>Pedidos</h1><p>Revisa los pedidos guardados por el agente y márcalos cuando estén registrados.</p></div><div className="page-count"><ClipboardList size={17} />{orders.length} {orderView === 'pending' ? 'pendientes' : 'registrados'}</div></header><div className="orders-tabs"><button className={orderView === 'pending' ? 'active' : ''} onClick={() => setOrderView('pending')}>Pendientes</button><button className={orderView === 'registered' ? 'active' : ''} onClick={() => setOrderView('registered')}>Registrados</button></div>{loadingOrders ? <div className="page-loading">Cargando pedidos…</div> : orders.length === 0 ? <EmptyState icon={ClipboardList} title={orderView === 'pending' ? 'No hay pedidos pendientes' : 'Aún no hay pedidos registrados'} detail="Los nuevos pedidos aparecerán aquí." /> : <div className="orders-grid">{orders.map((order) => <article className="order-card" key={order.id}><header><div><span className="order-ref">{order.reference}</span><h2>{order.customerName}</h2><span>{order.peerPhone || 'Sin número de teléfono'}</span></div><span className={`order-label ${orderView}`}>{orderView === 'pending' ? 'Pendiente' : 'Registrado'}</span></header><div className="order-meta"><span><Clock3 size={13} />{new Date(order.requestedAt).toLocaleString('es-GT', { dateStyle: 'medium', timeStyle: 'short' })}</span><span>{order.fulfillment === 'delivery' ? 'Entrega' : 'Recoger en local'}</span></div><ul>{order.items.map((item) => <li key={item.id}><span><b>{item.quantity}×</b> {item.name}</span><strong>Q{item.lineTotal}</strong></li>)}</ul>{order.deliveryAddress && <p className="order-note"><b>Dirección:</b> {order.deliveryAddress}</p>}{order.customerNotes && <p className="order-note"><b>Notas:</b> {order.customerNotes}</p>}<footer><span>{order.paymentStatus === 'PENDING' ? 'Pago pendiente' : order.paymentStatus === 'VERIFIED' ? 'Pago verificado' : 'Pago opcional'} · <b>Q{order.total}</b></span>{orderView === 'pending' && <button disabled={registeringOrder === order.id} onClick={() => void registerOrder(order)}>{registeringOrder === order.id ? 'Guardando…' : 'Pedido registrado'}</button>}</footer></article>)}</div>}</section>}
+
+    {page === 'agent' && <section className="page-workspace agent-page"><header className="page-heading"><div><span className="eyebrow">CONFIGURACIÓN Y CONOCIMIENTO</span><h1>Agente</h1><p>Actualiza instrucciones y datos de referencia. Cada publicación queda en el historial.</p></div>{configuration && <div className="version-badge"><span>PUBLICADA</span><b>v{configuration.version}</b></div>}</header>{loadingConfiguration || !configurationDraft || !configuration ? <div className="page-loading">Cargando configuración…</div> : <div className="agent-settings-layout"><form className="agent-settings-form" onSubmit={(event) => void publishConfiguration(event)}><div className="settings-section"><div className="settings-section-title"><div className="settings-icon"><Sparkles size={17} /></div><div><h2>Comportamiento</h2><p>Personaliza el estilo y la forma de atender.</p></div></div><label className="field-label">Modelo de OpenAI<input maxLength={100} value={configurationDraft.model} onChange={(event) => setConfigurationDraft({ ...configurationDraft, model: event.target.value })} placeholder="gpt-6-luna" /><small>Usa un identificador disponible en tu proyecto de OpenAI.</small></label><label className="field-label">Instrucciones adicionales<textarea rows={7} maxLength={20_000} value={configurationDraft.instructions} onChange={(event) => setConfigurationDraft({ ...configurationDraft, instructions: event.target.value })} placeholder="Tono, preferencias y contexto adicional para el agente…" /><small>Las reglas de seguridad y validación de pedidos del sistema se mantienen protegidas.</small></label></div>
+        <div className="settings-section"><div className="settings-section-title"><div className="settings-icon blue"><FileText size={17} /></div><div><h2>Conocimiento del negocio</h2><p>Esta información reemplaza el documento usado como referencia inicial.</p></div></div><label className="field-label">Documento de referencia<textarea className="knowledge-editor" rows={22} maxLength={60_000} value={configurationDraft.knowledge} onChange={(event) => setConfigurationDraft({ ...configurationDraft, knowledge: event.target.value })} /><small>{configurationDraft.knowledge.length.toLocaleString('es-GT')} / 60,000 caracteres</small></label></div>
+        <div className="settings-section"><div className="settings-section-title"><div className="settings-icon violet"><ImageIcon size={17} /></div><div><h2>Imagen del menú</h2><p>Enlace público para compartir el menú oficial por WhatsApp.</p></div></div><label className="field-label">URL HTTPS<input type="url" value={configurationDraft.menuImageUrl ?? ''} onChange={(event) => setConfigurationDraft({ ...configurationDraft, menuImageUrl: event.target.value || null })} placeholder="https://…" /></label></div>
+        <div className="settings-section"><div className="settings-section-title"><div className="settings-icon gold"><WandSparkles size={17} /></div><div><h2>Herramientas</h2><p>Activa las acciones de negocio disponibles para el agente.</p></div></div><div className="tool-toggle"><span><b>Enviar imagen del menú</b><small>Envía la imagen de menú cuando el cliente la solicita.</small></span><button type="button" className={`switch ${configurationDraft.tools.send_catalog_image ? 'on' : ''}`} role="switch" aria-checked={configurationDraft.tools.send_catalog_image} onClick={() => setConfigurationDraft({ ...configurationDraft, tools: { ...configurationDraft.tools, send_catalog_image: !configurationDraft.tools.send_catalog_image } })}><i /></button></div><div className="tool-toggle"><span><b>Registrar pedidos</b><small>Guarda pedidos aceptados y calcula el total desde el catálogo.</small></span><button type="button" className={`switch ${configurationDraft.tools.create_customer_order ? 'on' : ''}`} role="switch" aria-checked={configurationDraft.tools.create_customer_order} onClick={() => setConfigurationDraft({ ...configurationDraft, tools: { ...configurationDraft.tools, create_customer_order: !configurationDraft.tools.create_customer_order } })}><i /></button></div><div className="tool-toggle"><span><b>Transferir al equipo</b><small>Herramienta esencial para casos que necesitan revisión humana.</small></span><button type="button" className="switch on locked" role="switch" aria-checked="true" disabled title="Siempre activa por seguridad"><i /></button></div></div>
+        <div className="publish-bar"><span><ShieldCheck size={15} /> Publicar aplica la configuración en el siguiente mensaje.</span><button className="primary-button" disabled={savingConfiguration || !configurationDirty}>{savingConfiguration ? 'Publicando…' : 'Guardar y publicar'}<Check size={16} /></button></div>
+      </form><aside className="version-history"><div className="history-heading"><div><h2>Historial</h2><p>Publicaciones anteriores</p></div><span>{history.length}</span></div>{history.map((revision) => <article className={`revision-card ${revision.version === configuration.version ? 'latest' : ''}`} key={revision.version}><div className="revision-timeline"><i /></div><div className="revision-body"><div className="revision-title"><b>Versión {revision.version}</b>{revision.version === configuration.version && <span>ACTUAL</span>}</div><time>{new Date(revision.createdAt).toLocaleString('es-GT', { dateStyle: 'medium', timeStyle: 'short' })}</time><small>{revision.updatedBy || 'Sistema'} · {revision.model}</small>{revision.version !== configuration.version && <button disabled={restoringVersion !== null} onClick={() => void restoreConfiguration(revision)}><RotateCcw size={12} />{restoringVersion === revision.version ? 'Restaurando…' : 'Restaurar versión'}</button>}</div></article>)}</aside></div>}</section>}
+
+    {contactEdit && <div className="modal-backdrop" onClick={() => setContactEdit(null)}><section className="contact-modal" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">CONTACTO</span><h2>Editar nombre</h2></div><button className="icon-button" onClick={() => setContactEdit(null)} aria-label="Cerrar"><X size={18} /></button></header><p>El nombre personalizado será visible para todos los administradores.</p><form onSubmit={(event) => void saveContact(event)}><label className="field-label">Nombre visible<input autoFocus maxLength={160} value={contactName} onChange={(event) => setContactName(event.target.value)} placeholder={contactEdit.metaName || contactEdit.peerPhone || 'Nombre del contacto'} /></label><small>{contactEdit.metaName ? `Nombre de WhatsApp: ${contactEdit.metaName}` : 'No hay nombre de perfil de WhatsApp.'} Vacía el campo para volver al nombre o número original.</small><footer><button type="button" className="secondary-button" onClick={() => setContactEdit(null)}>Cancelar</button><button className="primary-button" disabled={savingContact}>{savingContact ? 'Guardando…' : 'Guardar nombre'}</button></footer></form></section></div>}
+    {imagePreviewUrl && <div className="image-dialog-backdrop" onClick={() => setImagePreviewUrl(null)}><section className="image-dialog" role="dialog" aria-modal="true" aria-label="Vista previa de imagen" onClick={(event) => event.stopPropagation()}><button type="button" className="image-dialog-close" onClick={() => setImagePreviewUrl(null)} aria-label="Cerrar imagen"><X size={20} /></button><img src={imagePreviewUrl} alt="Imagen del mensaje ampliada" /></section></div>}
+
+    {(notice || error) && <div className={`toast ${error ? 'error' : ''}`} role="status"><span>{error || notice}</span><button onClick={() => { setError(''); setNotice(''); }} aria-label="Cerrar"><X size={15} /></button></div>}
+    <nav className="mobile-tabs"><button className={page === 'inbox' ? 'active' : ''} onClick={() => { setPage('inbox'); setMobileChatOpen(false); }}><Inbox size={17} />Bandeja</button><button className={page === 'contacts' ? 'active' : ''} onClick={() => { setPage('contacts'); setMobileChatOpen(false); setFilter('all'); }}><Users size={17} />Contactos</button><button className={page === 'orders' ? 'active' : ''} onClick={() => { setPage('orders'); setMobileChatOpen(false); }}><ClipboardList size={17} />Pedidos</button><button className={page === 'agent' ? 'active' : ''} onClick={() => { setPage('agent'); setMobileChatOpen(false); }}><WandSparkles size={17} />Agente</button></nav>
+  </main>;
+}

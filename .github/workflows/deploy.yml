@@ -35,6 +35,12 @@ jobs:
           test -f dist/server.js
           test -f dist/worker.js
 
+      - name: Build dashboard
+        run: |
+          pnpm --dir apps/dashboard install --frozen-lockfile
+          pnpm --dir apps/dashboard build
+          test -f apps/dashboard/dist/index.html
+
       - name: Package runtime and database migrations
         run: |
           runtime_dir="$(mktemp -d "$RUNNER_TEMP/api-runtime.XXXXXX")"
@@ -102,4 +108,51 @@ jobs:
           if pm2 describe customer-messaging-worker >/dev/null 2>&1; then
             pm2 restart customer-messaging-worker
           fi
+          REMOTE
+
+      - name: Deploy dashboard static site
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          PANEL_SSH_USER: ${{ secrets.PANEL_SSH_USER }}
+          SSHPASS: ${{ secrets.PANEL_SSH_PASSWORD }}
+          PANEL_SSH_PATH: ${{ secrets.PANEL_SSH_PATH }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${PANEL_SSH_USER:-}" || -z "${SSHPASS:-}" || -z "${PANEL_SSH_PATH:-}" ]]; then
+            echo '::notice::Dashboard deployment skipped. Configure PANEL_SSH_USER, PANEL_SSH_PASSWORD and PANEL_SSH_PATH to enable it.'
+            exit 0
+          fi
+          : "${SSH_HOST:?Set SSH_HOST}" "${PANEL_SSH_USER:?Set PANEL_SSH_USER}"
+          : "${SSHPASS:?Set PANEL_SSH_PASSWORD}" "${PANEL_SSH_PATH:?Set PANEL_SSH_PATH}"
+          if [[ "${PANEL_SSH_PATH}" != /* || "${PANEL_SSH_PATH%/}" == "" ]]; then
+            echo 'PANEL_SSH_PATH must be an absolute static-site directory.'
+            exit 1
+          fi
+
+          host="$SSH_HOST"
+          if [[ "$host" == *:* ]]; then
+            host="[$host]"
+          fi
+
+          release=".cloudpanel-panel-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          site_path="$(printf '%s' "${PANEL_SSH_PATH%/}" | base64 -w0)"
+
+          timeout 10m rsync --archive --delay-updates --secluded-args --mkpath \
+            --compress --info=progress2 --stats --timeout=120 \
+            -e 'sshpass -e ssh -p 22 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3' \
+            -- apps/dashboard/dist/ "$PANEL_SSH_USER@$host:${PANEL_SSH_PATH%/}/$release/"
+
+          timeout 10m sshpass -e ssh -p 22 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
+            -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+            -l "$PANEL_SSH_USER" -- "$SSH_HOST" "bash -s -- '$site_path' '$release'" <<'REMOTE'
+          set -euo pipefail
+          site_path="$(printf '%s' "$1" | base64 -d)"
+          release="$2"
+          [[ "$release" =~ ^\.cloudpanel-panel-release-[0-9]+-[0-9]+$ ]]
+          cd -- "$site_path"
+          test -d "$release"
+          trap 'rm -rf -- "$release"' EXIT
+
+          echo "Publishing dashboard static files"
+          rsync --archive --delay-updates --timeout=120 -- "$release/" ./
           REMOTE

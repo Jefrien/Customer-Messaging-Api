@@ -1,0 +1,119 @@
+import type { FastifyPluginAsync } from 'fastify';
+import type { createStaffAuthService } from '../auth/staff-auth.ts';
+import type { AgentConfigurationStore } from './agent-configuration.ts';
+
+interface ConfigurationRoutesOptions {
+  auth: ReturnType<typeof createStaffAuthService>;
+  configuration: AgentConfigurationStore;
+}
+
+interface ConfigurationBody {
+  expectedVersion: number;
+  model: string;
+  instructions: string;
+  knowledge: string;
+  menuImageUrl: string | null;
+  tools: {
+    send_catalog_image: boolean;
+    create_customer_order: boolean;
+    request_human_handoff: true;
+  };
+}
+
+const bodySchema = {
+  type: 'object',
+  required: ['expectedVersion', 'model', 'instructions', 'knowledge', 'menuImageUrl', 'tools'],
+  properties: {
+    expectedVersion: { type: 'integer', minimum: 1 },
+    model: { type: 'string', minLength: 1, maxLength: 100 },
+    instructions: { type: 'string', maxLength: 20_000 },
+    knowledge: { type: 'string', minLength: 1, maxLength: 60_000 },
+    menuImageUrl: { anyOf: [{ type: 'string', maxLength: 2048 }, { type: 'null' }] },
+    tools: {
+      type: 'object',
+      required: ['send_catalog_image', 'create_customer_order', 'request_human_handoff'],
+      properties: {
+        send_catalog_image: { type: 'boolean' },
+        create_customer_order: { type: 'boolean' },
+        request_human_handoff: { const: true },
+      },
+      additionalProperties: false,
+    },
+  },
+  additionalProperties: false,
+};
+
+function bearerToken(authorization: string | undefined) {
+  return /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(authorization ?? '')?.[1];
+}
+
+export const agentConfigurationRoutes: FastifyPluginAsync<ConfigurationRoutesOptions> = async (app, { auth, configuration }) => {
+  app.addHook('onRequest', async (request, reply) => {
+    const token = bearerToken(request.headers.authorization);
+    if (!token || !await auth.authenticate(token)) {
+      return reply.header('WWW-Authenticate', 'Bearer').code(401).send({ message: 'An administrator session is required' });
+    }
+  });
+
+  app.get('/admin/agent/config', async () => ({
+    current: await configuration.get(),
+    history: await configuration.history(),
+  }));
+
+  app.put<{ Body: ConfigurationBody }>(
+    '/admin/agent/config',
+    { schema: { body: bodySchema } },
+    async (request, reply) => {
+      const token = bearerToken(request.headers.authorization)!;
+      const user = await auth.authenticate(token);
+      if (!user) return reply.code(401).send({ message: 'An administrator session is required' });
+      try {
+        const { expectedVersion, ...input } = request.body;
+        const current = await configuration.publish(expectedVersion, input, user.email);
+        return { current, history: await configuration.history() };
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AgentConfigurationConflictError') {
+          return reply.code(409).send({ message: 'La configuración cambió en otra sesión. Recarga antes de guardar.' });
+        }
+        if (error instanceof Error && error.name === 'AgentConfigurationValidationError') {
+          return reply.code(400).send({ message: error.message });
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.post<{ Params: { version: string }; Body: { expectedVersion: number } }>(
+    '/admin/agent/config/versions/:version/restore',
+    {
+      schema: {
+        params: {
+          type: 'object',
+          required: ['version'],
+          properties: { version: { type: 'string', pattern: '^[1-9][0-9]{0,8}$' } },
+        },
+        body: {
+          type: 'object',
+          required: ['expectedVersion'],
+          properties: { expectedVersion: { type: 'integer', minimum: 1 } },
+          additionalProperties: false,
+        },
+      },
+    },
+    async (request, reply) => {
+      const token = bearerToken(request.headers.authorization)!;
+      const user = await auth.authenticate(token);
+      if (!user) return reply.code(401).send({ message: 'An administrator session is required' });
+      try {
+        const current = await configuration.restore(Number(request.params.version), request.body.expectedVersion, user.email);
+        if (!current) return reply.code(404).send({ message: 'No se encontró esa versión' });
+        return { current, history: await configuration.history() };
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AgentConfigurationConflictError') {
+          return reply.code(409).send({ message: 'La configuración cambió en otra sesión. Recarga antes de restaurar.' });
+        }
+        throw error;
+      }
+    },
+  );
+};

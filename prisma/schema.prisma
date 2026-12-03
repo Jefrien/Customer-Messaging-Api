@@ -265,6 +265,36 @@ model StaffSession {
   @@index([userId, expiresAt], map: "staff_session_user_expiry")
 }
 
+model AgentConfiguration {
+  id           String                      @id @default("primary") @db.VarChar(32)
+  version      Int                         @default(1)
+  model        String                      @db.VarChar(100)
+  instructions String                      @db.Text
+  knowledge    String                      @db.LongText
+  menuImageUrl String?                     @db.VarChar(2048)
+  tools        Json
+  updatedBy    String?                     @db.VarChar(254)
+  updatedAt    DateTime                    @updatedAt
+  revisions    AgentConfigurationRevision[]
+}
+
+model AgentConfigurationRevision {
+  id           BigInt             @id @default(autoincrement())
+  configId     String             @db.VarChar(32)
+  configuration AgentConfiguration @relation(fields: [configId], references: [id], onDelete: Cascade)
+  version      Int
+  model        String             @db.VarChar(100)
+  instructions String             @db.Text
+  knowledge    String             @db.LongText
+  menuImageUrl String?            @db.VarChar(2048)
+  tools        Json
+  updatedBy    String?            @db.VarChar(254)
+  createdAt    DateTime           @default(now())
+
+  @@unique([configId, version], map: "agent_config_revision_version")
+  @@index([configId, createdAt], map: "agent_config_revision_date")
+}
+
 enum PushDevicePlatform {
   ANDROID
   IOS
