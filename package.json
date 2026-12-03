@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
-    "worker": "node --env-file-if-exists=.env dist/worker.js"
+    "worker": "node --env-file-if-exists=.env dist/worker.js",
+    "auth:create-admin": "node --env-file-if-exists=.env src/scripts/create-admin.ts"
   },
   "keywords": [],
   "author": "",
