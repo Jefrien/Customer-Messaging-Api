@@ -1,11 +1,10 @@
-import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.ts';
-import { menuFromJson, validateAgentMenu, type AgentMenuProduct } from './agent-menu.ts';
+import { menuCategoriesFromJson, menuFromJson, validateAgentMenu, validateAgentMenuCategories, type AgentMenuProduct } from './agent-menu.ts';
 
 const configurationId = 'primary';
 const maximumInstructionsCharacters = 20_000;
 const maximumKnowledgeCharacters = 60_000;
+export const defaultAgentKnowledge = 'Configura la información y políticas del negocio desde la sección Agente del CRM. Los productos, categorías, precios e imagen oficial se administran por separado en Productos.';
 export const defaultAgentToolSettings: AgentToolSettings = {
   send_catalog_image: true,
   create_customer_order: true,
@@ -24,6 +23,7 @@ export interface AgentConfigurationData {
   knowledge: string;
   menuImageUrl: string | null;
   menuItems: AgentMenuProduct[];
+  menuCategories: string[];
   tools: AgentToolSettings;
 }
 
@@ -49,23 +49,6 @@ export class AgentConfigurationValidationError extends Error {
   }
 }
 
-export async function loadLegacyAgentKnowledge() {
-  const configuredPath = process.env.AGENT_KNOWLEDGE_PATH;
-  const candidates = configuredPath
-    ? [resolve(configuredPath)]
-    : [resolve('negocio.md'), resolve('dist/negocio.md')];
-
-  for (const path of candidates) {
-    try {
-      const content = await readFile(path, 'utf8');
-      if (content.trim() && content.length <= maximumKnowledgeCharacters) return content;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
-  }
-  throw new Error(`Unable to load initial agent knowledge from ${candidates.join(' or ')}`);
-}
-
 function toolsFromJson(value: Prisma.JsonValue): AgentToolSettings {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new Error('Stored agent tool settings are invalid');
@@ -89,17 +72,20 @@ function snapshot(row: {
   knowledge: string;
   menuImageUrl: string | null;
   menuItems: Prisma.JsonValue | null;
+  menuCategories: Prisma.JsonValue | null;
   tools: Prisma.JsonValue;
   updatedBy: string | null;
   updatedAt: Date;
 }): AgentConfiguration {
+  const menuItems = menuFromJson(row.menuItems);
   return {
     version: row.version,
     model: row.model,
     instructions: row.instructions,
     knowledge: row.knowledge,
     menuImageUrl: row.menuImageUrl,
-    menuItems: menuFromJson(row.menuItems),
+    menuItems,
+    menuCategories: menuCategoriesFromJson(row.menuCategories, menuItems),
     tools: toolsFromJson(row.tools),
     updatedBy: row.updatedBy,
     updatedAt: row.updatedAt,
@@ -124,7 +110,9 @@ function validateConfiguration(value: AgentConfigurationData): AgentConfiguratio
     }
   }
   try {
-    validateAgentMenu(value.menuItems);
+    const products = validateAgentMenu(value.menuItems);
+    const categories = validateAgentMenuCategories(value.menuCategories, products);
+    validateAgentMenu(products, categories);
   } catch (error) {
     throw new AgentConfigurationValidationError(error instanceof Error ? error.message : 'El menú no es válido');
   }
@@ -149,6 +137,7 @@ export function createAgentConfigurationStore(db: PrismaClient, defaults: () => 
             version: 1,
             ...initial,
             menuItems: initial.menuItems as unknown as Prisma.InputJsonValue,
+            menuCategories: initial.menuCategories as unknown as Prisma.InputJsonValue,
             tools: initial.tools as unknown as Prisma.InputJsonObject,
           },
         });
@@ -161,6 +150,7 @@ export function createAgentConfigurationStore(db: PrismaClient, defaults: () => 
             knowledge: created.knowledge,
             menuImageUrl: created.menuImageUrl,
             menuItems: initial.menuItems as unknown as Prisma.InputJsonValue,
+            menuCategories: initial.menuCategories as unknown as Prisma.InputJsonValue,
             tools: initial.tools as unknown as Prisma.InputJsonObject,
             updatedBy: created.updatedBy,
           },
@@ -183,6 +173,7 @@ export function createAgentConfigurationStore(db: PrismaClient, defaults: () => 
         data: {
           ...data,
           menuItems: data.menuItems as unknown as Prisma.InputJsonValue,
+          menuCategories: data.menuCategories as unknown as Prisma.InputJsonValue,
           tools: data.tools as unknown as Prisma.InputJsonObject,
           version: nextVersion,
           updatedBy,
@@ -200,6 +191,7 @@ export function createAgentConfigurationStore(db: PrismaClient, defaults: () => 
           knowledge: published.knowledge,
           menuImageUrl: published.menuImageUrl,
           menuItems: published.menuItems as Prisma.InputJsonValue,
+          menuCategories: published.menuCategories as Prisma.InputJsonValue,
           tools: published.tools as Prisma.InputJsonObject,
           updatedBy,
         },
@@ -222,6 +214,7 @@ export function createAgentConfigurationStore(db: PrismaClient, defaults: () => 
           knowledge: revision.knowledge,
           menuImageUrl: revision.menuImageUrl,
           menuItems: menuFromJson(revision.menuItems) as unknown as Prisma.InputJsonValue,
+          menuCategories: menuCategoriesFromJson(revision.menuCategories, menuFromJson(revision.menuItems)) as unknown as Prisma.InputJsonValue,
           tools: revision.tools as Prisma.InputJsonObject,
           version: expectedVersion + 1,
           updatedBy,
@@ -239,6 +232,7 @@ export function createAgentConfigurationStore(db: PrismaClient, defaults: () => 
           knowledge: restored.knowledge,
           menuImageUrl: restored.menuImageUrl,
           menuItems: restored.menuItems as Prisma.InputJsonValue,
+          menuCategories: restored.menuCategories as Prisma.InputJsonValue,
           tools: restored.tools as Prisma.InputJsonObject,
           updatedBy,
         },

@@ -14,8 +14,8 @@ import { resolveConversationIdentity } from './modules/conversations/conversatio
 import { createPushDeviceDirectory } from './modules/notifications/push-device-directory.ts';
 import { createFirebaseFcmSender } from './modules/notifications/firebase-fcm.ts';
 import { runPushNotificationWorker } from './modules/notifications/push-notification-worker.ts';
-import { createAgentConfigurationStore, defaultAgentToolSettings, loadLegacyAgentKnowledge } from './modules/agent/agent-configuration.ts';
-import { defaultAgentMenu } from './modules/agent/agent-menu.ts';
+import { createAgentConfigurationStore, defaultAgentKnowledge, defaultAgentToolSettings } from './modules/agent/agent-configuration.ts';
+import { defaultAgentMenu, defaultAgentMenuCategories } from './modules/agent/agent-menu.ts';
 
 const {
   DATABASE_URL: databaseUrl,
@@ -72,9 +72,10 @@ const db = createPrismaClient(databaseUrl);
 const agentConfiguration = createAgentConfigurationStore(db, async () => ({
   model: agentModel,
   instructions: '',
-  knowledge: await loadLegacyAgentKnowledge(),
+  knowledge: defaultAgentKnowledge,
   menuImageUrl: AGENT_MENU_IMAGE_URL || null,
   menuItems: defaultAgentMenu,
+  menuCategories: defaultAgentMenuCategories,
   tools: defaultAgentToolSettings,
 }));
 const pushDevices = createPushDeviceDirectory(db);

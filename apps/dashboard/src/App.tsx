@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import {
   Activity, ArrowLeft, BookOpen, Bot, Check, CheckCheck, ChevronRight,
   ClipboardList, Clock3, FileText, Image as ImageIcon, Inbox, LogOut, MessageCircle,
-  MoreHorizontal, Pencil, Phone, Plus, RotateCcw, Search, Send, ShieldCheck, Sparkles,
+  MoreHorizontal, Package, Pencil, Phone, Plus, RotateCcw, Search, Send, ShieldCheck, Sparkles,
   UserRound, Users, WandSparkles, X,
 } from 'lucide-react';
 import {
@@ -93,10 +93,35 @@ function EmptyState({ icon: Icon, title, detail }: { icon: typeof Inbox; title: 
   return <div className="empty-state"><div className="empty-mark"><Icon size={21} /></div><strong>{title}</strong><span>{detail}</span></div>;
 }
 
-function groupMenuItems(items: AgentMenuProduct[]) {
-  const groups = new Map<string, AgentMenuProduct[]>();
-  for (const item of items) groups.set(item.category, [...(groups.get(item.category) ?? []), item]);
-  return [...groups.entries()];
+function MenuProductDrawer({ product, categories, onSave, onDelete, onClose }: {
+  product: AgentMenuProduct;
+  categories: string[];
+  onSave: (product: AgentMenuProduct) => void;
+  onDelete: (code: string) => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState(product);
+  const isNew = !product.code;
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [onClose]);
+  return <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <aside className="product-drawer" role="dialog" aria-modal="true" aria-labelledby="product-drawer-title">
+      <header><div><span className="eyebrow">{isNew ? 'NUEVO PRODUCTO' : 'EDITAR PRODUCTO'}</span><h2 id="product-drawer-title">{isNew ? 'Agregar producto' : draft.name}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Cerrar"><X size={18} /></button></header>
+      <div className="drawer-fields">
+        <label className="field-label">Nombre<input maxLength={160} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} autoFocus /></label>
+        <label className="field-label">Categoría<select value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
+        <label className="field-label">Precio base<input type="number" min="0" max="1000000" step="1" value={draft.price} onChange={(event) => setDraft({ ...draft, price: Number(event.target.value) })} /><small>En quetzales. Los extras de pastel se aplican aparte.</small></label>
+        <label className="field-label">Tipo<select value={draft.kind} onChange={(event) => setDraft({ ...draft, kind: event.target.value as AgentMenuProduct['kind'] })}><option value="regular">Producto</option><option value="instant">Preparación inmediata</option><option value="cake">Pastel</option></select></label>
+        {draft.kind === 'cake' && <label className="drawer-check"><input type="checkbox" checked={draft.chocolateBreadAllowed} onChange={(event) => setDraft({ ...draft, chocolateBreadAllowed: event.target.checked })} /> Permitir pan de chocolate</label>}
+        <label className="drawer-check"><input type="checkbox" checked={draft.enabled} onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })} /> Disponible para el agente</label>
+        {!isNew && <small className="menu-product-code">Código de pedido: {draft.code}</small>}
+      </div>
+      <footer>{!isNew && <button type="button" className="drawer-delete" onClick={() => onDelete(draft.code)}>Eliminar producto</button>}<button type="button" className="secondary-button" onClick={onClose}>Cancelar</button><button type="button" className="primary-button" onClick={() => onSave(draft)}>Guardar producto</button></footer>
+    </aside>
+  </div>;
 }
 
 export function App() {
@@ -125,10 +150,9 @@ export function App() {
   const [registeringOrder, setRegisteringOrder] = useState<string | null>(null);
   const [configuration, setConfiguration] = useState<AgentConfiguration | null>(null);
   const [configurationDraft, setConfigurationDraft] = useState<AgentConfiguration | null>(null);
-  const [newMenuName, setNewMenuName] = useState('');
-  const [newMenuCategory, setNewMenuCategory] = useState('Postres y repostería');
-  const [newMenuPrice, setNewMenuPrice] = useState('');
-  const [newMenuKind, setNewMenuKind] = useState<AgentMenuProduct['kind']>('regular');
+  const [menuProductEditor, setMenuProductEditor] = useState<AgentMenuProduct | null>(null);
+  const [menuCategoryFilter, setMenuCategoryFilter] = useState('all');
+  const [newMenuCategoryName, setNewMenuCategoryName] = useState('');
   const [history, setHistory] = useState<AgentConfigurationRevision[]>([]);
   const [loadingConfiguration, setLoadingConfiguration] = useState(false);
   const [savingConfiguration, setSavingConfiguration] = useState(false);
@@ -156,6 +180,7 @@ export function App() {
     configuration.knowledge !== configurationDraft.knowledge ||
     configuration.menuImageUrl !== configurationDraft.menuImageUrl ||
     JSON.stringify(configuration.menuItems) !== JSON.stringify(configurationDraft.menuItems) ||
+    JSON.stringify(configuration.menuCategories) !== JSON.stringify(configurationDraft.menuCategories) ||
     JSON.stringify(configuration.tools) !== JSON.stringify(configurationDraft.tools)
   ));
   const filteredConversations = useMemo(() => conversations.filter((conversation) => {
@@ -354,8 +379,8 @@ export function App() {
     finally { setRegisteringOrder(null); }
   }
 
-  async function publishConfiguration(event: FormEvent) {
-    event.preventDefault();
+  async function publishConfiguration(event?: FormEvent) {
+    event?.preventDefault();
     if (!configuration || !configurationDraft || savingConfiguration) return;
     setSavingConfiguration(true);
     try {
@@ -365,6 +390,7 @@ export function App() {
         knowledge: configurationDraft.knowledge,
         menuImageUrl: configurationDraft.menuImageUrl?.trim() || null,
         menuItems: configurationDraft.menuItems,
+        menuCategories: configurationDraft.menuCategories,
         tools: configurationDraft.tools,
       });
       setConfiguration(result.current);
@@ -388,37 +414,96 @@ export function App() {
     finally { setRestoringVersion(null); }
   }
 
-  function updateMenuProduct(code: string, update: Partial<AgentMenuProduct>) {
-    setConfigurationDraft((current) => current ? {
-      ...current,
-      menuItems: current.menuItems.map((product) => product.code === code ? { ...product, ...update } : product),
-    } : current);
-  }
-
-  function addMenuProduct(event: FormEvent) {
-    event.preventDefault();
-    if (!configurationDraft || !newMenuName.trim() || !newMenuCategory.trim()) return;
-    const base = newMenuName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48) || 'producto';
-    let code = `custom_${base}`;
-    let suffix = 2;
-    while (configurationDraft.menuItems.some((product) => product.code === code)) code = `custom_${base}_${suffix++}`;
-    const product: AgentMenuProduct = {
-      code,
-      category: newMenuCategory.trim(),
-      name: newMenuName.trim(),
-      price: Number(newMenuPrice),
-      kind: newMenuKind,
-      enabled: true,
-      chocolateBreadAllowed: newMenuKind === 'cake',
-    };
-    if (!Number.isSafeInteger(product.price) || product.price < 0 || product.price > 1_000_000) {
-      setError('Ingresa un precio entero válido.');
+  function saveMenuProduct(productDraft: AgentMenuProduct) {
+    if (!configurationDraft || !productDraft.name.trim() || !productDraft.category || !Number.isSafeInteger(productDraft.price) || productDraft.price < 0 || productDraft.price > 1_000_000) {
+      setError('Revisa el nombre, categoría y precio del producto.');
       return;
     }
-    setConfigurationDraft({ ...configurationDraft, menuItems: [...configurationDraft.menuItems, product] });
-    setNewMenuName('');
-    setNewMenuPrice('');
-    setNotice('Producto agregado. Publica los cambios para aplicarlo.');
+    let code = productDraft.code;
+    if (!code) {
+      const base = productDraft.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48) || 'producto';
+      code = `custom_${base}`;
+      let suffix = 2;
+      while (configurationDraft.menuItems.some((product) => product.code === code)) code = `custom_${base}_${suffix++}`;
+    }
+    const product = { ...productDraft, code, name: productDraft.name.trim() };
+    const exists = configurationDraft.menuItems.some((item) => item.code === code);
+    if (!exists && configurationDraft.menuItems.length >= 200) {
+      setError('El menú alcanzó el límite de 200 productos.');
+      return;
+    }
+    setConfigurationDraft({ ...configurationDraft, menuItems: exists
+      ? configurationDraft.menuItems.map((item) => item.code === code ? product : item)
+      : [...configurationDraft.menuItems, product] });
+    setMenuProductEditor(null);
+    setNotice('Producto actualizado. Publica los cambios para aplicarlos.');
+  }
+
+  function removeMenuProduct(code: string) {
+    if (!configurationDraft) return;
+    const menuItems = configurationDraft.menuItems.filter((item) => item.code !== code);
+    if (menuItems.length === 0) {
+      setError('Debe quedar al menos un producto en el catálogo. Puedes desactivarlo en lugar de eliminarlo.');
+      return;
+    }
+    setConfigurationDraft({ ...configurationDraft, menuItems });
+    setMenuProductEditor(null);
+    setNotice('Producto eliminado del borrador. Publica los cambios para aplicarlos.');
+  }
+
+  function addMenuCategory(event: FormEvent) {
+    event.preventDefault();
+    if (!configurationDraft || !newMenuCategoryName.trim()) return;
+    const name = newMenuCategoryName.trim();
+    if (configurationDraft.menuCategories.some((category) => category.toLocaleLowerCase() === name.toLocaleLowerCase())) {
+      setError('Ya existe una categoría con ese nombre.');
+      return;
+    }
+    if (configurationDraft.menuCategories.length >= 50) {
+      setError('El máximo es de 50 categorías.');
+      return;
+    }
+    setConfigurationDraft({ ...configurationDraft, menuCategories: [...configurationDraft.menuCategories, name] });
+    setNewMenuCategoryName('');
+    setNotice('Categoría agregada. Publica los cambios para aplicarla.');
+  }
+
+  function renameMenuCategory(currentName: string, nextName: string) {
+    if (!configurationDraft || !nextName.trim()) return false;
+    const name = nextName.trim();
+    if (configurationDraft.menuCategories.some((category) => category !== currentName && category.toLocaleLowerCase() === name.toLocaleLowerCase())) {
+      setError('Ya existe una categoría con ese nombre.');
+      return false;
+    }
+    setConfigurationDraft({
+      ...configurationDraft,
+      menuCategories: configurationDraft.menuCategories.map((category) => category === currentName ? name : category),
+      menuItems: configurationDraft.menuItems.map((product) => product.category === currentName ? { ...product, category: name } : product),
+    });
+    if (menuCategoryFilter === currentName) setMenuCategoryFilter(name);
+    return true;
+  }
+
+  function deleteMenuCategory(category: string) {
+    if (!configurationDraft) return;
+    if (configurationDraft.menuItems.some((product) => product.category === category)) {
+      setError('Primero asigna los productos de esta categoría a otra categoría.');
+      return;
+    }
+    if (configurationDraft.menuCategories.length <= 1) {
+      setError('Debe quedar al menos una categoría.');
+      return;
+    }
+    setConfigurationDraft({ ...configurationDraft, menuCategories: configurationDraft.menuCategories.filter((item) => item !== category) });
+    if (menuCategoryFilter === category) setMenuCategoryFilter('all');
+  }
+
+  function createNewMenuProduct() {
+    if (!configurationDraft) return;
+    setMenuProductEditor({
+      code: '', category: configurationDraft.menuCategories[0] ?? '', name: '', price: 0,
+      kind: 'regular', enabled: true, chocolateBreadAllowed: false,
+    });
   }
 
   async function logout() {
@@ -436,7 +521,7 @@ export function App() {
     { key: 'inbox', label: 'Bandeja', icon: Inbox, count: unreadCount },
     { key: 'contacts', label: 'Contactos', icon: Users, count: conversations.length },
     { key: 'orders', label: 'Pedidos', icon: ClipboardList },
-    { key: 'menu', label: 'Menú', icon: BookOpen },
+    { key: 'menu', label: 'Productos', icon: Package },
     { key: 'agent', label: 'Agente', icon: WandSparkles },
   ];
 
@@ -495,22 +580,22 @@ export function App() {
     {page === 'orders' && <section className="page-workspace orders-page"><header className="page-heading"><div><span className="eyebrow">SEGUIMIENTO</span><h1>Pedidos</h1><p>Revisa los pedidos guardados por el agente y márcalos cuando estén registrados.</p></div><div className="page-count"><ClipboardList size={17} />{orders.length} {orderView === 'pending' ? 'pendientes' : 'registrados'}</div></header><div className="orders-tabs"><button className={orderView === 'pending' ? 'active' : ''} onClick={() => setOrderView('pending')}>Pendientes</button><button className={orderView === 'registered' ? 'active' : ''} onClick={() => setOrderView('registered')}>Registrados</button></div>{loadingOrders ? <div className="page-loading">Cargando pedidos…</div> : orders.length === 0 ? <EmptyState icon={ClipboardList} title={orderView === 'pending' ? 'No hay pedidos pendientes' : 'Aún no hay pedidos registrados'} detail="Los nuevos pedidos aparecerán aquí." /> : <div className="orders-grid">{orders.map((order) => <article className="order-card" key={order.id}><header><div><span className="order-ref">{order.reference}</span><h2>{order.customerName}</h2><span>{order.peerPhone || 'Sin número de teléfono'}</span></div><span className={`order-label ${orderView}`}>{orderView === 'pending' ? 'Pendiente' : 'Registrado'}</span></header><div className="order-meta"><span><Clock3 size={13} />{new Date(order.requestedAt).toLocaleString('es-GT', { dateStyle: 'medium', timeStyle: 'short' })}</span><span>{order.fulfillment === 'delivery' ? 'Entrega' : 'Recoger en local'}</span></div><ul>{order.items.map((item) => <li key={item.id}><span><b>{item.quantity}×</b> {item.name}</span><strong>Q{item.lineTotal}</strong></li>)}</ul>{order.deliveryAddress && <p className="order-note"><b>Dirección:</b> {order.deliveryAddress}</p>}{order.customerNotes && <p className="order-note"><b>Notas:</b> {order.customerNotes}</p>}<footer><span>{order.paymentStatus === 'PENDING' ? 'Pago pendiente' : order.paymentStatus === 'VERIFIED' ? 'Pago verificado' : 'Pago opcional'} · <b>Q{order.total}</b></span>{orderView === 'pending' && <button disabled={registeringOrder === order.id} onClick={() => void registerOrder(order)}>{registeringOrder === order.id ? 'Guardando…' : 'Pedido registrado'}</button>}</footer></article>)}</div>}</section>}
 
     {page === 'menu' && <section className="page-workspace menu-page">
-      <header className="page-heading"><div><span className="eyebrow">CATÁLOGO DEL NEGOCIO</span><h1>Menú</h1><p>La misma lista alimenta las respuestas del agente y el cálculo de pedidos.</p></div>{configuration && <div className="version-badge"><span>PUBLICADO</span><b>v{configuration.version}</b></div>}</header>
-      {loadingConfiguration || !configurationDraft || !configuration ? <div className="page-loading">Cargando menú…</div> : <div className="menu-layout">
+      <header className="page-heading"><div><span className="eyebrow">CATÁLOGO DEL NEGOCIO</span><h1>Productos</h1><p>Organiza productos, precios y categorías para el agente y los pedidos.</p></div>{configuration && <div className="version-badge"><span>PUBLICADO</span><b>v{configuration.version}</b></div>}</header>
+      {loadingConfiguration || !configurationDraft || !configuration ? <div className="page-loading">Cargando productos…</div> : <div className="menu-layout">
         <div className="menu-main">
-          <form className="menu-editor" onSubmit={(event) => void publishConfiguration(event)}>
-            <section className="settings-section"><div className="settings-section-title"><div className="settings-icon violet"><ImageIcon size={17} /></div><div><h2>Imagen oficial</h2><p>Se envía por WhatsApp cuando el cliente solicita el menú.</p></div></div><label className="field-label">URL HTTPS<input type="url" value={configurationDraft.menuImageUrl ?? ''} onChange={(event) => setConfigurationDraft({ ...configurationDraft, menuImageUrl: event.target.value || null })} placeholder="https://…" /></label>{configurationDraft.menuImageUrl && <img className="menu-cover-preview" src={configurationDraft.menuImageUrl} alt="Vista previa del menú oficial" />}</section>
-            <section className="settings-section"><div className="settings-section-title"><div className="settings-icon gold"><BookOpen size={17} /></div><div><h2>Productos y precios</h2><p>Los productos desactivados no se ofrecen ni se aceptan en pedidos.</p></div><span className="menu-count">{configurationDraft.menuItems.length}</span></div>
-              <div className="menu-product-groups">{groupMenuItems(configurationDraft.menuItems).map(([category, products]) => <section className="menu-category" key={category}><h3>{category}</h3>{products.map((product) => <article className={product.enabled ? 'menu-product-row' : 'menu-product-row disabled'} key={product.code}>
-                <div className="menu-product-fields"><label>Nombre<input value={product.name} onChange={(event) => updateMenuProduct(product.code, { name: event.target.value })} /></label><label>Categoría<input defaultValue={product.category} onBlur={(event) => updateMenuProduct(product.code, { category: event.target.value.trim() || product.category })} /></label><label>Precio Q<input type="number" min="0" step="1" value={product.price} onChange={(event) => updateMenuProduct(product.code, { price: Number(event.target.value) })} /></label></div>
-                <div className="menu-product-controls"><span>{product.kind === 'cake' ? 'Pastel' : product.kind === 'instant' ? 'Preparación inmediata' : 'Producto'}</span>{product.kind === 'cake' && <label className="menu-modifier"><input type="checkbox" checked={product.chocolateBreadAllowed} onChange={(event) => updateMenuProduct(product.code, { chocolateBreadAllowed: event.target.checked })} /> Pan de chocolate permitido</label>}<label className="menu-availability"><input type="checkbox" checked={product.enabled} onChange={(event) => updateMenuProduct(product.code, { enabled: event.target.checked })} /> En menú</label><button type="button" className="menu-remove" onClick={() => setConfigurationDraft({ ...configurationDraft, menuItems: configurationDraft.menuItems.filter((item) => item.code !== product.code) })}>Quitar</button></div><small className="menu-product-code">Código interno: {product.code}</small>
-              </article>)}</section>)}</div>
-            </section>
-            <div className="publish-bar menu-publish"><span><ShieldCheck size={15} /> Publicar aplica la imagen y catálogo desde el siguiente mensaje.</span><button className="primary-button" disabled={savingConfiguration || !configurationDirty}>{savingConfiguration ? 'Publicando…' : 'Guardar y publicar'}<Check size={16} /></button></div>
-          </form>
-          <form className="settings-section menu-add-form" onSubmit={(event) => void addMenuProduct(event)}><div className="settings-section-title"><div className="settings-icon"><Plus size={17} /></div><div><h2>Agregar producto</h2><p>Elige el tipo para aplicar las reglas de pedido correspondientes.</p></div></div><div className="menu-add-fields"><label className="field-label">Nombre<input value={newMenuName} onChange={(event) => setNewMenuName(event.target.value)} maxLength={160} required placeholder="Ej. Galleta decorada" /></label><label className="field-label">Categoría<input value={newMenuCategory} onChange={(event) => setNewMenuCategory(event.target.value)} maxLength={80} required /></label><label className="field-label">Precio Q<input type="number" min="0" step="1" value={newMenuPrice} onChange={(event) => setNewMenuPrice(event.target.value)} required /></label><label className="field-label">Tipo<select value={newMenuKind} onChange={(event) => setNewMenuKind(event.target.value as AgentMenuProduct['kind'])}><option value="regular">Producto</option><option value="instant">Preparación inmediata</option><option value="cake">Pastel</option></select></label><button className="primary-button" disabled={configurationDraft.menuItems.length >= 200}><Plus size={15} />Agregar</button></div></form>
+          <section className="settings-section"><div className="settings-section-title"><div className="settings-icon violet"><ImageIcon size={17} /></div><div><h2>Imagen del menú</h2><p>Se envía por WhatsApp cuando el cliente solicita el menú.</p></div></div><label className="field-label">URL HTTPS<input type="url" value={configurationDraft.menuImageUrl ?? ''} onChange={(event) => setConfigurationDraft({ ...configurationDraft, menuImageUrl: event.target.value || null })} placeholder="https://…" /></label>{configurationDraft.menuImageUrl && <img className="menu-cover-preview" src={configurationDraft.menuImageUrl} alt="Vista previa del menú oficial" />}</section>
+          <section className="settings-section category-management"><div className="settings-section-title"><div className="settings-icon gold"><BookOpen size={17} /></div><div><h2>Categorías</h2><p>Edita el nombre aquí; se actualizará en los productos asignados.</p></div><span className="menu-count">{configurationDraft.menuCategories.length}</span></div>
+            <form className="category-add-form" onSubmit={(event) => void addMenuCategory(event)}><input aria-label="Nueva categoría" maxLength={80} value={newMenuCategoryName} onChange={(event) => setNewMenuCategoryName(event.target.value)} placeholder="Ej. Temporada" required /><button className="secondary-button" type="submit"><Plus size={14} /> Agregar categoría</button></form>
+            <div className="category-list">{configurationDraft.menuCategories.map((category) => { const count = configurationDraft.menuItems.filter((product) => product.category === category).length; return <div className="category-row" key={category}><input aria-label={`Nombre de categoría ${category}`} defaultValue={category} maxLength={80} onBlur={(event) => { const input = event.currentTarget; if (!renameMenuCategory(category, input.value)) input.value = category; }} /><span>{count} productos</span><button type="button" className="menu-remove" disabled={count > 0 || configurationDraft.menuCategories.length <= 1} title={count > 0 ? 'Mueve primero los productos a otra categoría' : 'Eliminar categoría'} onClick={() => deleteMenuCategory(category)}>Eliminar</button></div>; })}</div>
+          </section>
+          <section className="settings-section products-section"><div className="settings-section-title"><div className="settings-icon"><Package size={17} /></div><div><h2>Lista de productos</h2><p>Abre un producto para cambiar sus datos y disponibilidad.</p></div><span className="menu-count">{configurationDraft.menuItems.length}</span></div>
+            <div className="product-toolbar"><label className="field-label">Categoría<select value={menuCategoryFilter} onChange={(event) => setMenuCategoryFilter(event.target.value)}><option value="all">Todas las categorías</option>{configurationDraft.menuCategories.map((category) => <option key={category}>{category}</option>)}</select></label><button className="primary-button" type="button" disabled={configurationDraft.menuItems.length >= 200} onClick={createNewMenuProduct}><Plus size={15} />Agregar producto</button></div>
+            <div className="product-grid">{configurationDraft.menuItems.filter((product) => menuCategoryFilter === 'all' || product.category === menuCategoryFilter).map((product) => <button type="button" className={`product-card ${product.enabled ? '' : 'disabled'}`} key={product.code} onClick={() => setMenuProductEditor({ ...product })}><span className="product-card-category">{product.category}</span><strong>{product.name}</strong><b>Q{product.price}</b><span className="product-card-meta">{product.kind === 'cake' ? 'Pastel' : product.kind === 'instant' ? 'Preparación inmediata' : 'Producto'} · {product.enabled ? 'Disponible' : 'Desactivado'}</span><span className="product-card-edit"><Pencil size={13} /> Editar</span></button>)}{configurationDraft.menuItems.length === 0 && <EmptyState icon={Package} title="Sin productos" detail="Agrega un producto para empezar a organizar el catálogo." />}</div>
+          </section>
+          <div className="publish-bar menu-publish"><span><ShieldCheck size={15} /> Publicar aplica los cambios al agente y a los pedidos.</span><button type="button" className="primary-button" disabled={savingConfiguration || !configurationDirty} onClick={() => void publishConfiguration()}>{savingConfiguration ? 'Publicando…' : 'Guardar y publicar'}<Check size={16} /></button></div>
         </div>
       </div>}
+      {menuProductEditor && configurationDraft && <MenuProductDrawer key={menuProductEditor.code || 'new-product'} product={menuProductEditor} categories={configurationDraft.menuCategories} onSave={saveMenuProduct} onDelete={removeMenuProduct} onClose={() => setMenuProductEditor(null)} />}
     </section>}
 
     {page === 'agent' && <section className="page-workspace agent-page"><header className="page-heading"><div><span className="eyebrow">CONFIGURACIÓN Y CONOCIMIENTO</span><h1>Agente</h1><p>Actualiza instrucciones y datos de referencia. Cada publicación queda en el historial.</p></div>{configuration && <div className="version-badge"><span>PUBLICADA</span><b>v{configuration.version}</b></div>}</header>{loadingConfiguration || !configurationDraft || !configuration ? <div className="page-loading">Cargando configuración…</div> : <div className="agent-settings-layout"><form className="agent-settings-form" onSubmit={(event) => void publishConfiguration(event)}><div className="settings-section"><div className="settings-section-title"><div className="settings-icon"><Sparkles size={17} /></div><div><h2>Comportamiento</h2><p>Personaliza el estilo y la forma de atender.</p></div></div><label className="field-label">Modelo de OpenAI<input maxLength={100} value={configurationDraft.model} onChange={(event) => setConfigurationDraft({ ...configurationDraft, model: event.target.value })} placeholder="gpt-6-luna" /><small>Usa un identificador disponible en tu proyecto de OpenAI.</small></label><label className="field-label">Instrucciones adicionales<textarea rows={7} maxLength={20_000} value={configurationDraft.instructions} onChange={(event) => setConfigurationDraft({ ...configurationDraft, instructions: event.target.value })} placeholder="Tono, preferencias y contexto adicional para el agente…" /><small>Las reglas de seguridad y validación de pedidos del sistema se mantienen protegidas.</small></label></div>
@@ -523,6 +608,6 @@ export function App() {
     {imagePreviewUrl && <div className="image-dialog-backdrop" onClick={() => setImagePreviewUrl(null)}><section className="image-dialog" role="dialog" aria-modal="true" aria-label="Vista previa de imagen" onClick={(event) => event.stopPropagation()}><button type="button" className="image-dialog-close" onClick={() => setImagePreviewUrl(null)} aria-label="Cerrar imagen"><X size={20} /></button><img src={imagePreviewUrl} alt="Imagen del mensaje ampliada" /></section></div>}
 
     {(notice || error) && <div className={`toast ${error ? 'error' : ''}`} role="status"><span>{error || notice}</span><button onClick={() => { setError(''); setNotice(''); }} aria-label="Cerrar"><X size={15} /></button></div>}
-    <nav className="mobile-tabs"><button className={page === 'inbox' ? 'active' : ''} onClick={() => { setPage('inbox'); setMobileChatOpen(false); }}><Inbox size={17} />Bandeja</button><button className={page === 'contacts' ? 'active' : ''} onClick={() => { setPage('contacts'); setMobileChatOpen(false); setFilter('all'); }}><Users size={17} />Contactos</button><button className={page === 'orders' ? 'active' : ''} onClick={() => { setPage('orders'); setMobileChatOpen(false); }}><ClipboardList size={17} />Pedidos</button><button className={page === 'menu' ? 'active' : ''} onClick={() => { setPage('menu'); setMobileChatOpen(false); }}><BookOpen size={17} />Menú</button><button className={page === 'agent' ? 'active' : ''} onClick={() => { setPage('agent'); setMobileChatOpen(false); }}><WandSparkles size={17} />Agente</button></nav>
+    <nav className="mobile-tabs"><button className={page === 'inbox' ? 'active' : ''} onClick={() => { setPage('inbox'); setMobileChatOpen(false); }}><Inbox size={17} />Bandeja</button><button className={page === 'contacts' ? 'active' : ''} onClick={() => { setPage('contacts'); setMobileChatOpen(false); setFilter('all'); }}><Users size={17} />Contactos</button><button className={page === 'orders' ? 'active' : ''} onClick={() => { setPage('orders'); setMobileChatOpen(false); }}><ClipboardList size={17} />Pedidos</button><button className={page === 'menu' ? 'active' : ''} onClick={() => { setPage('menu'); setMobileChatOpen(false); }}><Package size={17} />Productos</button><button className={page === 'agent' ? 'active' : ''} onClick={() => { setPage('agent'); setMobileChatOpen(false); }}><WandSparkles size={17} />Agente</button></nav>
   </main>;
 }

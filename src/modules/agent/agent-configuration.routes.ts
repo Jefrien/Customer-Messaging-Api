@@ -22,6 +22,7 @@ interface ConfigurationBody {
     enabled: boolean;
     chocolateBreadAllowed: boolean;
   }>;
+  menuCategories: string[];
   tools: {
     send_catalog_image: boolean;
     create_customer_order: boolean;
@@ -31,7 +32,7 @@ interface ConfigurationBody {
 
 const bodySchema = {
   type: 'object',
-  required: ['expectedVersion', 'model', 'instructions', 'knowledge', 'menuImageUrl', 'menuItems', 'tools'],
+  required: ['expectedVersion', 'model', 'instructions', 'knowledge', 'menuImageUrl', 'menuItems', 'menuCategories', 'tools'],
   properties: {
     expectedVersion: { type: 'integer', minimum: 1 },
     model: { type: 'string', minLength: 1, maxLength: 100 },
@@ -56,6 +57,12 @@ const bodySchema = {
         },
         additionalProperties: false,
       },
+    },
+    menuCategories: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 50,
+      items: { type: 'string', minLength: 1, maxLength: 80 },
     },
     tools: {
       type: 'object',

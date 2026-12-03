@@ -52,12 +52,36 @@ export const defaultAgentMenu: AgentMenuProduct[] = [
   { code: 'cola_can', category: 'Bebidas', name: 'Coca-Cola en lata', price: 6, kind: 'regular', enabled: true, chocolateBreadAllowed: false },
 ];
 
+export const defaultAgentMenuCategories = [...new Set(defaultAgentMenu.map((product) => product.category))];
+
 export function menuFromJson(value: Prisma.JsonValue | null | undefined): AgentMenuProduct[] {
   if (value === null || value === undefined) return defaultAgentMenu;
   return validateAgentMenu(value);
 }
 
-export function validateAgentMenu(value: unknown): AgentMenuProduct[] {
+export function menuCategoriesFromJson(value: Prisma.JsonValue | null | undefined, products: readonly AgentMenuProduct[]) {
+  if (value === null || value === undefined) return [...new Set(products.map((product) => product.category))];
+  return validateAgentMenuCategories(value, products);
+}
+
+export function validateAgentMenuCategories(value: unknown, products: readonly AgentMenuProduct[]) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 50) {
+    throw new Error('Debe haber entre 1 y 50 categorías');
+  }
+  const categories = new Set<string>();
+  for (const category of value) {
+    if (typeof category !== 'string' || !category.trim() || category.length > 80 || categories.has(category.trim().toLocaleLowerCase())) {
+      throw new Error('Las categorías deben tener nombres únicos de hasta 80 caracteres');
+    }
+    categories.add(category.trim().toLocaleLowerCase());
+  }
+  if (products.some((product) => !categories.has(product.category.trim().toLocaleLowerCase()))) {
+    throw new Error('Cada producto debe pertenecer a una categoría existente');
+  }
+  return value as string[];
+}
+
+export function validateAgentMenu(value: unknown, categories?: readonly string[]): AgentMenuProduct[] {
   if (!Array.isArray(value) || value.length < 1 || value.length > 200) {
     throw new Error('El menú debe tener entre 1 y 200 productos');
   }
@@ -70,8 +94,11 @@ export function validateAgentMenu(value: unknown): AgentMenuProduct[] {
       throw new Error('Cada producto debe tener un código único en minúsculas');
     }
     codes.add(product.code);
-    if (typeof product.category !== 'string' || !product.category.trim() || product.category.length > 80) {
+    if (typeof product.category !== 'string' || !product.category.trim() || product.category !== product.category.trim() || product.category.length > 80) {
       throw new Error('Cada producto necesita una categoría');
+    }
+    if (categories && !categories.some((category) => category.trim().toLocaleLowerCase() === String(product.category).trim().toLocaleLowerCase())) {
+      throw new Error('Cada producto debe pertenecer a una categoría existente');
     }
     if (typeof product.name !== 'string' || !product.name.trim() || product.name.length > 160) {
       throw new Error('Cada producto necesita un nombre');

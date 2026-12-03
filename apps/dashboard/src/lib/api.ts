@@ -66,6 +66,7 @@ export interface AgentConfiguration {
   knowledge: string;
   menuImageUrl: string | null;
   menuItems: AgentMenuProduct[];
+  menuCategories: string[];
   tools: AgentToolSettings;
   updatedBy: string | null;
   updatedAt: string;
@@ -76,7 +77,7 @@ export interface AgentConfigurationRevision {
   updatedBy: string | null;
   createdAt: string;
 }
-export type AgentConfigurationInput = Pick<AgentConfiguration, 'model' | 'instructions' | 'knowledge' | 'menuImageUrl' | 'menuItems' | 'tools'>;
+export type AgentConfigurationInput = Pick<AgentConfiguration, 'model' | 'instructions' | 'knowledge' | 'menuImageUrl' | 'menuItems' | 'menuCategories' | 'tools'>;
 
 export function readSession() { return window.sessionStorage.getItem(sessionStorageKey); }
 export function storeSession(token: string) { window.sessionStorage.setItem(sessionStorageKey, token); }

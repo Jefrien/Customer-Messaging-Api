@@ -1,5 +1,3 @@
-import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import type { PrismaClient } from '../../generated/prisma/client.ts';
 import { conversationFilter, conversationKey, resolveConversationIdentity } from '../conversations/conversation-scope.ts';
 import type { IncomingMessage, JsonObject, JsonValue } from '../conversations/conversation-event.ts';
@@ -9,11 +7,10 @@ import type { createCatalogImageSender } from './send-catalog-image.ts';
 import type { CreateOrderInput } from './create-customer-order.ts';
 import type { createCustomerOrder } from './create-customer-order.ts';
 import { recordAgentHandoff } from './create-customer-order.ts';
-import type { AgentConfigurationStore } from './agent-configuration.ts';
+import { defaultAgentKnowledge, type AgentConfigurationStore } from './agent-configuration.ts';
 import { defaultAgentMenu, formatAgentMenu, type AgentMenuProduct } from './agent-menu.ts';
 
 const defaultModel = 'gpt-6-luna';
-const maxKnowledgeCharacters = 60_000;
 const maxHistoryMessages = 12;
 
 interface OpenAIResponse {
@@ -30,7 +27,6 @@ interface OpenAIAgentOptions {
   apiKey: string;
   db: PrismaClient;
   model?: string;
-  knowledgePath?: string;
   paymentDetails?: string;
   sendCatalogImage?: ReturnType<typeof createCatalogImageSender>;
   onThinking?: (message: IncomingMessage) => Promise<void>;
@@ -142,21 +138,6 @@ function asJsonObject(value: JsonValue): JsonObject | undefined {
   if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value;
 }
 
-async function loadKnowledge(path: string, allowPackagedFallback: boolean) {
-  let content: string;
-  try {
-    content = await readFile(path, 'utf8');
-  } catch (error) {
-    if (!allowPackagedFallback || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    content = await readFile(resolve('dist/negocio.md'), 'utf8');
-  }
-  if (!content.trim()) throw new Error(`Agent knowledge file is empty: ${path}`);
-  if (content.length > maxKnowledgeCharacters) {
-    throw new Error(`Agent knowledge file exceeds ${maxKnowledgeCharacters} characters`);
-  }
-  return content;
-}
-
 function shouldSendCatalogImage(text: string) {
   const normalized = text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
   if (/\b(no|nunca)\b(?:\W+\w+){0,5}\W+\b(menu|catalogo|carta)\b/.test(normalized)) return false;
@@ -165,10 +146,7 @@ function shouldSendCatalogImage(text: string) {
     /\b(precio(?:s)?|cuanto|cuesta|cuestan|vale|valen|tamano(?:s)?|porcion(?:es)?)\b/.test(normalized);
 }
 
-export function createOpenAIAgent({ apiKey, db, model = defaultModel, knowledgePath, paymentDetails, sendCatalogImage, onThinking, createOrder, configuration }: OpenAIAgentOptions): Agent {
-  const configuredKnowledgePath = knowledgePath ?? process.env.AGENT_KNOWLEDGE_PATH;
-  const configuredPath = resolve(configuredKnowledgePath ?? 'negocio.md');
-
+export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDetails, sendCatalogImage, onThinking, createOrder, configuration }: OpenAIAgentOptions): Agent {
   return {
     async onIncomingMessage(message: IncomingMessage, signal: AbortSignal, job?: ClaimedAgentJob) {
       const identity = resolveConversationIdentity(message);
@@ -198,9 +176,8 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, knowledgeP
         ...(job === undefined ? {} : { lte: job.id }),
       };
 
-      const [knowledge, rows] = await Promise.all([
-        settings ? Promise.resolve(settings.knowledge) : loadKnowledge(configuredPath, configuredKnowledgePath === undefined),
-        db.whatsAppMessage.findMany({
+      const knowledge = settings?.knowledge ?? defaultAgentKnowledge;
+      const rows = await db.whatsAppMessage.findMany({
           where: {
             ...conversationFilter(identity),
             ...(Object.keys(rowIdFilter).length === 0 ? {} : { rowId: rowIdFilter }),
@@ -208,8 +185,7 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, knowledgeP
           orderBy: { rowId: 'desc' },
           take: maxHistoryMessages,
           select: { rowId: true, origin: true, type: true, payload: true },
-        }),
-      ]);
+        });
 
       const history = rows.reverse().flatMap((row) => {
         const payload = asJsonObject(row.payload as JsonValue);
