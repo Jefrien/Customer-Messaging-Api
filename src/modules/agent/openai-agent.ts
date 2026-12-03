@@ -155,9 +155,12 @@ async function loadKnowledge(path: string, allowPackagedFallback: boolean) {
   return content;
 }
 
-function isExplicitMenuResend(text: string) {
+function shouldSendCatalogImage(text: string) {
   const normalized = text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
-  return /\b(otra vez|de nuevo|nuevamente|reenviar|reenvia|vuelve a enviar|vuelve a mandar|mandala otra vez|enviala de nuevo)\b/.test(normalized);
+  if (/\b(no|nunca)\b(?:\W+\w+){0,5}\W+\b(menu|catalogo|carta)\b/.test(normalized)) return false;
+  if (/\b(menu|catalogo|carta)\b/.test(normalized)) return true;
+  return /\b(pastel(?:es)?|torta(?:s)?)\b/.test(normalized) &&
+    /\b(precio(?:s)?|cuanto|cuesta|cuestan|vale|valen|tamano(?:s)?|porcion(?:es)?)\b/.test(normalized);
 }
 
 export function createOpenAIAgent({ apiKey, db, model = defaultModel, knowledgePath, paymentDetails, sendCatalogImage, onThinking, createOrder, configuration }: OpenAIAgentOptions): Agent {
@@ -227,7 +230,7 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, knowledgeP
         'Puedes responder por texto y pausar una conversación para transferirla al personal.',
         ...(toolSettings.send_catalog_image && sendCatalogImage ? [
           'Puedes enviar la imagen oficial del menú.',
-          'Cuando el cliente pida el menú, catálogo, precios o tamaños de pasteles, llama a send_catalog_image antes de responder. No repitas el envío dentro de las siguientes 24 horas a menos que el cliente pida expresamente que se lo envíes otra vez.',
+          'Cada vez que el cliente solicite explícitamente el menú, catálogo, precios o tamaños de pasteles, llama a send_catalog_image antes de responder, aunque la imagen ya se haya enviado recientemente. El límite de 24 horas aplica únicamente a envíos proactivos no solicitados por el cliente.',
           'Solo di que la imagen fue enviada si la herramienta devuelve status="sent". Si devuelve already_sent, no la envíes de nuevo y continúa con la respuesta escrita. Si el envío falla o su resultado es unknown, dilo con claridad y comparte el enlace público del menú si está en el documento.',
         ] : ['No envíes imágenes del menú; esa herramienta está deshabilitada.']),
         ...(toolSettings.create_customer_order && createOrder ? [
@@ -271,7 +274,9 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, knowledgeP
                 ...(toolSettings.create_customer_order && createOrder ? [customerOrderTool] : []),
                 ...(toolSettings.request_human_handoff ? [humanHandoffTool] : []),
               ],
-              tool_choice: 'auto',
+              tool_choice: toolSettings.send_catalog_image && sendCatalogImage && round === 0 && shouldSendCatalogImage(currentText)
+                ? { type: 'function', name: 'send_catalog_image' }
+                : 'auto',
               parallel_tool_calls: false,
             } : {}),
           }),
@@ -309,7 +314,12 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, knowledgeP
             if (typeof args !== 'object' || args === null || Array.isArray(args) || Object.keys(args).length !== 0) {
               throw new Error('OpenAI returned invalid send_catalog_image arguments');
             }
-            const result = await sendCatalogImage(job, signal, isExplicitMenuResend(currentText), settings?.menuImageUrl ?? '');
+            const result = await sendCatalogImage(
+              job,
+              signal,
+              shouldSendCatalogImage(currentText),
+              settings?.menuImageUrl ?? process.env.AGENT_MENU_IMAGE_URL ?? '',
+            );
             outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
             continue;
           }

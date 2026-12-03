@@ -6,6 +6,7 @@ export interface ConversationAgentControl {
   pausedAt: Date | null;
   resumedAt: Date | null;
   contextResetAfterRowId?: bigint | null;
+  isResponding?: boolean;
 }
 
 export function isAgentJobAllowed(control: ConversationAgentControl | null, receivedAt: Date): boolean {
@@ -56,7 +57,20 @@ export function createConversationAgentControl(db: PrismaClient) {
       if (!message) {
         return;
       }
-      return await readAgentControl(db, conversationKey(identity)) ?? { pausedAt: null, resumedAt: null };
+      const threadKey = conversationKey(identity);
+      const [control, activeJob] = await Promise.all([
+        readAgentControl(db, threadKey),
+        db.agentJob.findFirst({
+          where: {
+            threadKey,
+            finishedAt: null,
+            leaseToken: { not: null },
+            availableAt: { gt: new Date() },
+          },
+          select: { messageRowId: true },
+        }),
+      ]);
+      return { ...(control ?? { pausedAt: null, resumedAt: null }), isResponding: activeJob !== null };
     },
 
     resume(identity: ConversationIdentity): Promise<ConversationAgentControl | undefined> {

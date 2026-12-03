@@ -29,6 +29,7 @@ export interface Conversation {
 }
 export interface AgentState {
   status: 'enabled' | 'paused';
+  isResponding: boolean;
   pausedAt: string | null;
   resumedAt: string | null;
   contextResetAfterRowId: string | null;

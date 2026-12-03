@@ -49,6 +49,7 @@ function serializeAgentControl(control: ConversationAgentControl) {
     pausedAt: control.pausedAt,
     resumedAt: control.resumedAt,
     contextResetAfterRowId: control.contextResetAfterRowId?.toString() ?? null,
+    isResponding: control.isResponding ?? false,
   };
 }
 
