@@ -171,14 +171,16 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, knowledgeP
       // Mark the customer's message as read and show typing only when we can answer it.
       await onThinking?.(message);
       let handoffRequested = false;
-      const thread = await db.agentThread.findUnique({
-        where: { threadKey: conversationKey(identity) },
-        select: { contextResetAfterRowId: true },
-      });
+      const contextResetAfterRowId = job
+        ? job.contextResetAfterRowId
+        : (await db.agentThread.findUnique({
+            where: { threadKey: conversationKey(identity) },
+            select: { contextResetAfterRowId: true },
+          }))?.contextResetAfterRowId ?? null;
       const rowIdFilter = {
-        ...(thread?.contextResetAfterRowId === null || thread?.contextResetAfterRowId === undefined
+        ...(contextResetAfterRowId === null
           ? {}
-          : { gt: thread.contextResetAfterRowId }),
+          : { gt: contextResetAfterRowId }),
         ...(job === undefined ? {} : { lte: job.id }),
       };
 
