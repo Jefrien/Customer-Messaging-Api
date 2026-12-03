@@ -1,6 +1,7 @@
 import { createConversationSender } from './modules/conversations/send-conversation-message.ts';
 import { createWhatsAppReadReceiptSender, createWhatsAppTextSender } from './modules/whatsapp/cloud-api.ts';
 import { createConversationReader } from './modules/conversations/prisma-conversation-reader.ts';
+import { createRedisWorkerSignal } from './infrastructure/redis-worker-signal.ts';
 import { createPrismaClient } from './infrastructure/prisma.ts';
 import { createMessageRepository } from './modules/conversations/prisma-message-repository.ts';
 import { buildApp } from './app.ts';
@@ -11,6 +12,8 @@ const {
   DATABASE_URL: databaseUrl,
   CONVERSATIONS_API_TOKEN: conversationsToken,
   META_ACCESS_TOKEN: metaAccessToken,
+  REDIS_URL: redisUrl,
+  AGENT_QUEUE_ENABLED: agentQueueEnabled,
   HOST: host = '127.0.0.1',
   PORT = '3000',
 } = process.env;
@@ -30,7 +33,10 @@ if (!databaseUrl) {
 
 const db = createPrismaClient(databaseUrl);
 const reader = createConversationReader(db);
-const save = createMessageRepository(db);
+const agentQueue = agentQueueEnabled === 'true'
+  ? { notify: redisUrl ? createRedisWorkerSignal(redisUrl).notify : undefined }
+  : undefined;
+const save = createMessageRepository(db, agentQueue);
 const send = metaAccessToken
   ? createConversationSender(reader, createWhatsAppTextSender(metaAccessToken), save)
   : undefined;

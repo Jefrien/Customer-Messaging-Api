@@ -33,6 +33,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
           test -f dist/server.js
+          test -f dist/worker.js
 
       - name: Package production dependencies
         run: |
@@ -75,4 +76,7 @@ jobs:
             -- dist/ "$SSH_USER@$host:${SSH_PATH%/}/dist/"
 
           sshpass -e ssh -p 22 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
-            -l "$SSH_USER" -- "$SSH_HOST" 'pm2 restart customer-messaging-api'
+            -l "$SSH_USER" -- "$SSH_HOST" 'pm2 restart customer-messaging-api &&
+              if pm2 describe customer-messaging-worker >/dev/null 2>&1; then
+                pm2 restart customer-messaging-worker
+              fi'

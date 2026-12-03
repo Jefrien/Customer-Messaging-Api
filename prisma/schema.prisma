@@ -29,6 +29,8 @@ model WhatsAppMessage {
   payload          Json
   receivedAt       DateTime      @default(now())
 
+  agentJob         AgentJob?
+
   @@unique([accountId, phoneNumberId, wamid], map: "wa_message_identity")
   @@index([accountId, phoneNumberId, peerUserId, sentAt], map: "wa_message_peer")
   @@index([accountId, phoneNumberId, peerPhone, sentAt], map: "wa_message_phone")
@@ -66,4 +68,22 @@ model WhatsAppMessageChange {
 
   @@unique([accountId, phoneNumberId, wamid], map: "wa_change_identity")
   @@index([accountId, phoneNumberId, originalWamid, occurredAt], map: "wa_change_original")
+}
+
+model AgentThread {
+  threadKey String @id @db.Char(64)
+}
+
+model AgentJob {
+  messageRowId BigInt          @id
+  message      WhatsAppMessage @relation(fields: [messageRowId], references: [rowId], onDelete: Cascade)
+  threadKey    String          @db.Char(64)
+  availableAt  DateTime        @default(now())
+  attempts     Int             @default(0)
+  leaseToken   String?         @db.Char(36)
+  finishedAt   DateTime?
+  failedAt     DateTime?
+
+  @@index([finishedAt, availableAt, messageRowId], map: "agent_job_ready")
+  @@index([threadKey, finishedAt, messageRowId], map: "agent_job_thread")
 }

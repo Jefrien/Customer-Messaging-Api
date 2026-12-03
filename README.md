@@ -101,3 +101,25 @@ curl -X POST "https://crm.dulcetentaciongt.com/conversations/$CONVERSATION_ID/re
 ```
 
 Al confirmar Meta la operación, la API devuelve el WAMID, `status: "read"` y el valor de `typing`.
+
+## Worker del agente
+
+El worker es otro proceso Node.js del mismo proyecto. Procesa hasta cinco conversaciones en paralelo por defecto y toma el siguiente mensaje de cada hilo cuando termina el anterior. Cuando `AGENT_QUEUE_ENABLED=true`, los mensajes entrantes nuevos crean un trabajo en MySQL dentro de la misma transacción. Los ecos manuales y los estados de entrega siguen su procesamiento habitual.
+
+El proceso ejecuta una tarea de diagnóstico que registra el WAMID. Los reintentos usan espera exponencial y un trabajo fallido queda registrado en MySQL tras agotar sus intentos. Cuando se conecte la IA, el manejador deberá tolerar reejecuciones tras una caída del worker.
+
+### Primera instalación en CloudPanel
+
+1. Con los archivos de Prisma actualizados y el `.env` existente en el sitio, ejecuta `pnpm db:migrate` antes de activar la cola. La migración agrega las tablas `AgentThread` y `AgentJob`.
+2. En el mismo `.env`, configura `REDIS_URL=redis://127.0.0.1:6379` y, si lo necesitas, ajusta `AGENT_WORKER_CONCURRENCY`. Redis despierta al worker mediante `redis-cli`; si Redis no está disponible, el worker consulta MySQL cada segundo.
+3. Después de subir el build, registra el worker desde la raíz del sitio con el usuario SSH del deploy.
+
+```sh
+pm2 start dist/worker.js --name customer-messaging-worker \
+  --node-args="--env-file=$PWD/.env" --kill-timeout 70000
+pm2 save
+```
+
+4. Una vez iniciado el worker, agrega `AGENT_QUEUE_ENABLED=true` al `.env` y ejecuta `pm2 restart customer-messaging-api`. Desde ese momento, la API encola los mensajes entrantes nuevos.
+
+Los próximos deploys reinician ambos procesos si el worker ya está registrado. Usa `pm2 logs customer-messaging-worker` para verificar la ejecución de trabajos nuevos.
