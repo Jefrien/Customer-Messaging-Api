@@ -115,3 +115,30 @@ body,.dashboard{background:#121820}
 @keyframes drawer-in{from{transform:translateX(20px);opacity:.7}to{transform:translateX(0);opacity:1}}
 @media(max-width:1050px){.product-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.product-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.product-card{min-height:145px;padding:11px}.product-card strong{font-size:11px}.category-add-form{align-items:stretch}.category-add-form .secondary-button{padding:0 8px;font-size:9px}.category-row{grid-template-columns:minmax(0,1fr) auto;gap:6px}.category-row>span{grid-column:1;grid-row:2}.category-row .menu-remove{grid-column:2;grid-row:1/3}.product-toolbar{align-items:stretch}.product-toolbar .field-label{width:auto;flex:1}.product-toolbar .primary-button{padding:0 8px;font-size:9px}.product-drawer{padding:calc(18px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom))}.product-drawer>footer{flex-wrap:wrap}.drawer-delete{flex:1}.product-drawer>footer .primary-button{margin-left:0}}
+
+.admin-settings-layout{display:grid;width:min(100%,1050px);gap:14px;margin:0 auto;padding:17px 0 80px}
+.key-status{display:flex;align-items:center;gap:6px;margin-left:auto;color:#d8a5a5;font-size:9px;white-space:nowrap}
+.key-status i{width:7px;height:7px;border-radius:50%;background:#ce7373}
+.key-status.configured{color:#8addb0}.key-status.configured i{background:#59d99c;box-shadow:0 0 10px #59d99c66}
+.openai-key-form{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:end;gap:9px;margin-top:15px}
+.openai-key-form>.primary-button,.openai-key-form>.secondary-button{height:37px;white-space:nowrap}
+.key-security-note{margin:12px 0 0;color:var(--muted);font-size:9px;line-height:1.55}
+.key-security-note code{color:#d4e0e5}
+.admin-chat-section{display:grid;grid-template-rows:auto minmax(250px,1fr) auto auto;min-height:500px}
+.admin-chat-messages{display:flex;min-height:250px;max-height:52vh;flex-direction:column;gap:11px;overflow:auto;padding:17px 3px}
+.admin-chat-empty{display:grid;flex:1;align-content:center;justify-items:center;gap:8px;color:var(--muted);text-align:center}
+.admin-chat-empty>svg{color:#77dba5}.admin-chat-empty>b{color:var(--white);font-size:12px}.admin-chat-empty>span{max-width:330px;font-size:10px;line-height:1.5}
+.admin-chat-message{max-width:min(78%,700px);padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:#182129}
+.admin-chat-message.user{align-self:flex-end;border-color:#4dbd8938;background:#20342d}
+.admin-chat-message>span{color:#8ca39d;font-size:8px;font-weight:700;text-transform:uppercase;letter-spacing:.07em}
+.admin-chat-message p{margin:5px 0 0;color:var(--white);font-size:10px;line-height:1.6;white-space:pre-wrap}
+.admin-chat-thinking{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:9px}
+.admin-chat-thinking i{width:5px;height:5px;border-radius:50%;background:#67dba0;animation:agent-typing-pulse 1s infinite}
+.admin-chat-thinking i:nth-child(2){animation-delay:.12s}.admin-chat-thinking i:nth-child(3){animation-delay:.24s}
+.admin-chat-form{display:flex;align-items:end;gap:8px;padding:9px;border:1px solid var(--line);border-radius:10px;background:#151d25}
+.admin-chat-form textarea{flex:1;min-height:40px;max-height:130px;resize:vertical;border:0;outline:none;background:transparent;color:var(--white);font:inherit;font-size:10px;line-height:1.5}
+.admin-chat-form textarea::placeholder{color:#87949d}.admin-chat-form .primary-button{width:39px;height:39px;justify-content:center;padding:0}
+.admin-chat-footnote{margin-top:8px;color:var(--muted);font-size:8px;line-height:1.5}
+.admin-proposal{display:flex;align-items:center;gap:9px;margin:0 0 10px;padding:10px;border:1px solid #60ce9638;border-radius:10px;background:#1a2b24}
+.admin-proposal>div{display:grid;flex:1;gap:4px}.admin-proposal b{color:var(--white);font-size:10px}.admin-proposal span{color:#9cc9ad;font-size:8px}.admin-proposal button{height:34px;padding:0 9px;font-size:9px;white-space:nowrap}
+@media(max-width:760px){.admin-settings-layout{padding:12px 0 80px}.openai-key-form{grid-template-columns:1fr auto}.openai-key-form>.field-label{grid-column:1/-1}.openai-key-form>.remove-key-button{grid-column:1/-1}.admin-chat-section{min-height:480px}.admin-chat-messages{max-height:40vh}.admin-chat-message{max-width:92%}.admin-proposal{flex-wrap:wrap}.admin-proposal>div{flex-basis:100%}.admin-proposal button{flex:1}.mobile-tabs button{min-width:0;flex:1;padding-right:2px;padding-left:2px;font-size:6px}}

@@ -10,6 +10,7 @@ import type { PushDeviceDirectory } from './modules/notifications/push-device-di
 import { ordersRoutes } from './modules/orders/orders.routes.ts';
 import { notificationsRoutes } from './modules/notifications/notifications.routes.ts';
 import { agentConfigurationRoutes } from './modules/agent/agent-configuration.routes.ts';
+import { agentAdminRoutes } from './modules/agent/agent-admin.routes.ts';
 import type { AgentConfigurationStore } from './modules/agent/agent-configuration.ts';
 
 export interface AdminRoutesOptions {
@@ -61,6 +62,7 @@ export function buildApp(options: WhatsAppOptions, logger = false, conversations
     app.register(ordersRoutes, { db: admin.db, auth: admin.auth });
     app.register(notificationsRoutes, { devices: admin.devices, auth: admin.auth });
     app.register(agentConfigurationRoutes, { auth: admin.auth, configuration: admin.agentConfiguration });
+    app.register(agentAdminRoutes, { auth: admin.auth, configuration: admin.agentConfiguration });
   }
   return app;
 }

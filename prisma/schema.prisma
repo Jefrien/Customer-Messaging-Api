@@ -274,6 +274,7 @@ model AgentConfiguration {
   menuImageUrl String?                     @db.VarChar(2048)
   menuItems    Json?
   menuCategories Json?
+  openAiApiKeyEncrypted String?              @db.Text
   tools        Json
   updatedBy    String?                     @db.VarChar(254)
   updatedAt    DateTime                    @updatedAt

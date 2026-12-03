@@ -123,7 +123,15 @@ pnpm --dir apps/dashboard dev
 
 Vite escucha en `http://localhost:5174` y reenvía las rutas de API a `VITE_API_PROXY_TARGET` (por defecto, el CRM de producción). El build usa la API de `https://crm.dulcetentaciongt.com`. Si publicas el panel en otro origen, agrega ese origen a `CRM_ALLOWED_ORIGINS` en el `.env` de la API y reinicia `customer-messaging-api`; por ejemplo, incluye `https://panel.dulcetentaciongt.com`.
 
-En **Agente** puedes editar instrucciones, conocimiento, modelo y herramientas. La sección **Productos** administra la imagen oficial, el catálogo, precios, categorías y disponibilidad. El catálogo publicado alimenta las respuestas del agente y el cálculo de pedidos; prevalece sobre cualquier precio que aparezca en Conocimiento. Cada publicación crea una versión y se aplica al siguiente mensaje. Restaurar una versión también crea una publicación. La configuración del agente se guarda en MySQL; el servidor no necesita archivos de conocimiento. Mantén en **Conocimiento** políticas, horarios y detalles del negocio; administra los productos vigentes en **Productos**.
+En **Agente** puedes editar instrucciones, conocimiento, modelo y herramientas. La sección **Productos** administra la imagen oficial, el catálogo, precios, categorías y disponibilidad. En **Ajustes** puedes guardar la clave de OpenAI y pedir cambios de configuración por chat. El asistente prepara una propuesta validada; un administrador la publica explícitamente y queda una versión para restaurar. No crea código ni herramientas ejecutables. El catálogo publicado alimenta las respuestas del agente y el cálculo de pedidos; prevalece sobre cualquier precio que aparezca en Conocimiento. La configuración se guarda en MySQL; el servidor no necesita archivos de conocimiento.
+
+Para cifrar la API key guardada desde **Ajustes**, genera una clave de cifrado una vez y configúrala en el `.env` privado del servidor:
+
+```sh
+openssl rand -hex 32
+```
+
+Guarda ese valor como `AGENT_SECRETS_ENCRYPTION_KEY` y conserva el mismo valor en respaldos. No lo cambies después de guardar la API key: el worker necesita descifrarla para llamar a OpenAI. La API key se guarda cifrada y nunca se devuelve al dashboard. `OPENAI_API_KEY` puede permanecer como alternativa de servidor.
 
 ### Imágenes y audios
 

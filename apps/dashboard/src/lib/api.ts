@@ -78,6 +78,7 @@ export interface AgentConfigurationRevision {
   createdAt: string;
 }
 export type AgentConfigurationInput = Pick<AgentConfiguration, 'model' | 'instructions' | 'knowledge' | 'menuImageUrl' | 'menuItems' | 'menuCategories' | 'tools'>;
+export interface AdminAssistantMessage { role: 'user' | 'assistant'; content: string }
 
 export function readSession() { return window.sessionStorage.getItem(sessionStorageKey); }
 export function storeSession(token: string) { window.sessionStorage.setItem(sessionStorageKey, token); }
@@ -135,4 +136,12 @@ export const api = {
   restoreAgentConfiguration: (version: number, expectedVersion: number) => request<{ current: AgentConfiguration; history: AgentConfigurationRevision[] }>(
     `/admin/agent/config/versions/${version}/restore`, { method: 'POST', body: JSON.stringify({ expectedVersion }) },
   ),
+  openAiKeyStatus: () => request<{ configured: boolean; savedInDashboard: boolean }>('/admin/agent/openai-key'),
+  saveOpenAiKey: (apiKey: string) => request<{ configured: boolean; savedInDashboard: boolean }>('/admin/agent/openai-key', {
+    method: 'PUT', body: JSON.stringify({ apiKey }),
+  }),
+  clearOpenAiKey: () => request<{ configured: boolean; savedInDashboard: boolean }>('/admin/agent/openai-key', { method: 'DELETE' }),
+  agentAssistant: (messages: AdminAssistantMessage[]) => request<{ reply: string; configuration: AgentConfigurationInput | null }>('/admin/agent/assistant', {
+    method: 'POST', body: JSON.stringify({ messages }),
+  }),
 };

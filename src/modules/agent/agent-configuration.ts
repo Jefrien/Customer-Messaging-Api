@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.ts';
+import { decryptSecret, encryptSecret } from './encrypted-secret.ts';
 import { menuCategoriesFromJson, menuFromJson, validateAgentMenu, validateAgentMenuCategories, type AgentMenuProduct } from './agent-menu.ts';
 
 const configurationId = 'primary';
@@ -123,7 +124,11 @@ function validateConfiguration(value: AgentConfigurationData): AgentConfiguratio
   return value;
 }
 
-export function createAgentConfigurationStore(db: PrismaClient, defaults: () => Promise<AgentConfigurationDefaults>) {
+export function createAgentConfigurationStore(
+  db: PrismaClient,
+  defaults: () => Promise<AgentConfigurationDefaults>,
+  secretEncryptionKey = process.env.AGENT_SECRETS_ENCRYPTION_KEY,
+) {
   async function get() {
     const current = await db.agentConfiguration.findUnique({ where: { id: configurationId } });
     if (current) return snapshot(current);
@@ -251,7 +256,42 @@ export function createAgentConfigurationStore(db: PrismaClient, defaults: () => 
     return revisions;
   }
 
-  return { get, publish, restore, history };
+  async function hasOpenAiApiKey() {
+    const row = await db.agentConfiguration.findUnique({
+      where: { id: configurationId },
+      select: { openAiApiKeyEncrypted: true },
+    });
+    return Boolean(row?.openAiApiKeyEncrypted);
+  }
+
+  async function getOpenAiApiKey() {
+    const row = await db.agentConfiguration.findUnique({
+      where: { id: configurationId },
+      select: { openAiApiKeyEncrypted: true },
+    });
+    return row?.openAiApiKeyEncrypted ? decryptSecret(row.openAiApiKeyEncrypted, secretEncryptionKey) : undefined;
+  }
+
+  async function setOpenAiApiKey(value: string) {
+    if (!/^sk-[A-Za-z0-9_-]{17,497}$/.test(value)) {
+      throw new AgentConfigurationValidationError('La API key de OpenAI no tiene un formato válido');
+    }
+    await get();
+    const encrypted = encryptSecret(value, secretEncryptionKey);
+    await db.agentConfiguration.update({
+      where: { id: configurationId },
+      data: { openAiApiKeyEncrypted: encrypted },
+    });
+  }
+
+  async function clearOpenAiApiKey() {
+    await db.agentConfiguration.updateMany({
+      where: { id: configurationId },
+      data: { openAiApiKeyEncrypted: null },
+    });
+  }
+
+  return { get, publish, restore, history, validate: validateConfiguration, hasOpenAiApiKey, getOpenAiApiKey, setOpenAiApiKey, clearOpenAiApiKey };
 }
 
 export type AgentConfigurationStore = ReturnType<typeof createAgentConfigurationStore>;

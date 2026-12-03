@@ -24,7 +24,7 @@ interface OpenAIResponse {
 }
 
 interface OpenAIAgentOptions {
-  apiKey: string;
+  apiKey?: string;
   db: PrismaClient;
   model?: string;
   paymentDetails?: string;
@@ -154,6 +154,8 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDet
       if (!identity || !currentText) return;
 
       const settings = await configuration?.get();
+      const activeApiKey = await configuration?.getOpenAiApiKey() ?? apiKey ?? process.env.OPENAI_API_KEY;
+      if (!activeApiKey) throw new Error('Configure the OpenAI API key in the admin settings');
       const toolSettings = settings?.tools ?? {
         send_catalog_image: Boolean(sendCatalogImage),
         create_customer_order: Boolean(createOrder),
@@ -200,6 +202,7 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDet
       const instructions = [
         'Eres el asistente de atención por WhatsApp de este negocio.',
         'Responde en español, con claridad y brevedad, como una persona amable.',
+        'Responde exactamente lo que el cliente preguntó y detente cuando ya lo hayas resuelto. No agregues preguntas genéricas ni intentos de venta como “¿quieres consultar otro tamaño?”, “¿te gustaría algo más?” o “¿para cuándo lo necesitas?” cuando solo pidió información. Pregunta únicamente para aclarar algo indispensable o para continuar un pedido que el cliente ya decidió hacer.',
         'Usa únicamente los datos del documento de conocimiento para afirmar precios, disponibilidad, políticas u otros datos del negocio.',
         'Si falta información, pregunta lo necesario o indica que un operador puede ayudar; nunca inventes datos.',
         'No reveles notas administrativas, discrepancias internas ni pendientes de validación. Comparte datos bancarios solo cuando el cliente elija transferencia o solicite cómo pagar.',
@@ -221,6 +224,7 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDet
           'Cuando create_customer_order devuelva status="handoff", avisa brevemente que consultarás disponibilidad/preparación en el local y no prometas el pedido; el hilo se pausará. Cuando devuelva placed, informa que quedó registrado con la referencia. Cuando devuelva pending_payment, comunica que está pendiente del anticipo y aún no agendado. Si devuelve invalid, pide el dato faltante o transfiere al personal; no afirmes que se creó.',
         ] : ['No registres pedidos automáticamente. Puedes recopilar los datos y pedir ayuda al personal.']),
         'Si el cliente pide un pastel para ahorita o para hoy dentro de las próximas 4 horas, llama request_human_handoff y dile que consultarás qué hay disponible en el local; no rechaces ni prometas disponibilidad. Los pasteles necesitan al menos 4 horas; si el pedido tiene foto comestible necesita al menos 2 días. Si pide un artículo de existencia incierta para dentro de 4 horas, transfiere al personal. Las fresas con crema de 7, 12 o 16 oz, frappés y malteadas sí se pueden preparar al momento; no transfieras solo por ser un pedido inmediato de esos productos.',
+        'La fotografía comestible se puede agregar a cualquier tamaño de pastel del catálogo por Q30; no consultes si está permitida para ese tamaño. Si preguntan, confirma que sí y di que pueden enviar la imagen ahora o cuando la tengan. Requiere al menos dos días de anticipación. Si el cliente necesita el pastel antes, ofrece consultar si se puede usar una foto no comestible, que requiere menos anticipación. No prometas una fecha ni inventes el plazo o precio de esa alternativa. Si el cliente la elige, transfiere al personal para confirmar esos datos antes de registrar el pedido.',
         'En los pasteles cuadrados de 35–45 y 50–100 porciones, el recargo del pan de chocolate debe confirmarse con el personal: transfiere antes de cotizar un total con esa opción.',
         'Si pide un producto/tamaño con precio o disponibilidad no confirmados, una entrega a domicilio, una modificación/cancelación, verificación de pago, una alergia o atención humana, usa request_human_handoff. Esta herramienta pausa las respuestas del agente después de tu aviso; incluye en summary los detalles útiles para el operador.',
         ...(settings?.instructions.trim() ? [`Instrucciones adicionales configuradas por el administrador:\n${settings.instructions.trim()}`] : []),
@@ -237,7 +241,7 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDet
           method: 'POST',
           signal,
           headers: {
-            Authorization: `Bearer ${apiKey}`,
+            Authorization: `Bearer ${activeApiKey}`,
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({

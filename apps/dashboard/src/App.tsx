@@ -2,16 +2,16 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import {
   Activity, ArrowLeft, BookOpen, Bot, Check, CheckCheck, ChevronRight,
   ClipboardList, Clock3, FileText, Image as ImageIcon, Inbox, LogOut, MessageCircle,
-  MoreHorizontal, Package, Pencil, Phone, Plus, RotateCcw, Search, Send, ShieldCheck, Sparkles,
+  MoreHorizontal, Package, Pencil, Phone, Plus, RotateCcw, Search, Send, Settings2, ShieldCheck, Sparkles,
   UserRound, Users, WandSparkles, X,
 } from 'lucide-react';
 import {
-  api, clearSession, readSession, storeSession, type AgentConfiguration, type AgentConfigurationRevision, type AgentMenuProduct,
+  api, clearSession, readSession, storeSession, type AdminAssistantMessage, type AgentConfiguration, type AgentConfigurationInput, type AgentConfigurationRevision, type AgentMenuProduct,
   type AgentState, type Conversation, type ConversationMessage, type CustomerOrder,
 } from './lib/api';
 
 type AdminUser = { id: string; email: string; role: 'ADMIN' };
-type Page = 'inbox' | 'contacts' | 'orders' | 'menu' | 'agent';
+type Page = 'inbox' | 'contacts' | 'orders' | 'menu' | 'agent' | 'settings';
 type OrderView = 'pending' | 'registered';
 
 function initials(value: string) {
@@ -93,6 +93,19 @@ function EmptyState({ icon: Icon, title, detail }: { icon: typeof Inbox; title: 
   return <div className="empty-state"><div className="empty-mark"><Icon size={21} /></div><strong>{title}</strong><span>{detail}</span></div>;
 }
 
+function changedConfigurationLabels(current: AgentConfiguration, proposed: AgentConfigurationInput) {
+  const labels: Array<[boolean, string]> = [
+    [current.model !== proposed.model, 'Modelo'],
+    [current.instructions !== proposed.instructions, 'Instrucciones'],
+    [current.knowledge !== proposed.knowledge, 'Conocimiento'],
+    [current.menuImageUrl !== proposed.menuImageUrl, 'Imagen'],
+    [JSON.stringify(current.menuItems) !== JSON.stringify(proposed.menuItems), 'Productos'],
+    [JSON.stringify(current.menuCategories) !== JSON.stringify(proposed.menuCategories), 'Categorías'],
+    [JSON.stringify(current.tools) !== JSON.stringify(proposed.tools), 'Herramientas'],
+  ];
+  return labels.filter(([changed]) => changed).map(([, label]) => label);
+}
+
 function MenuProductDrawer({ product, categories, onSave, onDelete, onClose }: {
   product: AgentMenuProduct;
   categories: string[];
@@ -153,6 +166,14 @@ export function App() {
   const [menuProductEditor, setMenuProductEditor] = useState<AgentMenuProduct | null>(null);
   const [menuCategoryFilter, setMenuCategoryFilter] = useState('all');
   const [newMenuCategoryName, setNewMenuCategoryName] = useState('');
+  const [openAiKey, setOpenAiKey] = useState('');
+  const [openAiKeyConfigured, setOpenAiKeyConfigured] = useState(false);
+  const [openAiKeySavedInDashboard, setOpenAiKeySavedInDashboard] = useState(false);
+  const [savingOpenAiKey, setSavingOpenAiKey] = useState(false);
+  const [adminMessages, setAdminMessages] = useState<AdminAssistantMessage[]>([]);
+  const [adminMessageDraft, setAdminMessageDraft] = useState('');
+  const [adminAssistantBusy, setAdminAssistantBusy] = useState(false);
+  const [adminProposal, setAdminProposal] = useState<AgentConfigurationInput | null>(null);
   const [history, setHistory] = useState<AgentConfigurationRevision[]>([]);
   const [loadingConfiguration, setLoadingConfiguration] = useState(false);
   const [savingConfiguration, setSavingConfiguration] = useState(false);
@@ -307,7 +328,14 @@ export function App() {
     finally { setLoadingConfiguration(false); }
   }, []);
 
-  useEffect(() => { if ((page === 'agent' || page === 'menu') && user) void loadConfiguration(); }, [page, user, loadConfiguration]);
+  useEffect(() => { if ((page === 'agent' || page === 'menu' || page === 'settings') && user) void loadConfiguration(); }, [page, user, loadConfiguration]);
+  useEffect(() => {
+    if (page !== 'settings' || !user) return;
+    void api.openAiKeyStatus().then((status) => {
+      setOpenAiKeyConfigured(status.configured);
+      setOpenAiKeySavedInDashboard(status.savedInDashboard);
+    }).catch((reason) => setError(reason instanceof Error ? reason.message : 'No se pudo consultar la API key'));
+  }, [page, user]);
 
   function openConversation(conversation: Conversation) {
     setSelectedId(conversation.id);
@@ -398,6 +426,65 @@ export function App() {
       setHistory(result.history);
       setNotice(`Configuración publicada · versión ${result.current.version}`);
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo publicar la configuración'); }
+    finally { setSavingConfiguration(false); }
+  }
+
+  async function saveOpenAiKey(event: FormEvent) {
+    event.preventDefault();
+    if (!openAiKey.trim() || savingOpenAiKey) return;
+    setSavingOpenAiKey(true);
+    try {
+      const status = await api.saveOpenAiKey(openAiKey.trim());
+      setOpenAiKey('');
+      setOpenAiKeyConfigured(status.configured);
+      setOpenAiKeySavedInDashboard(status.savedInDashboard);
+      setNotice('API key guardada de forma cifrada. El worker la usará sin reiniciarse.');
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo guardar la API key'); }
+    finally { setSavingOpenAiKey(false); }
+  }
+
+  async function clearOpenAiKey() {
+    if (!openAiKeySavedInDashboard) return;
+    setSavingOpenAiKey(true);
+    try {
+      const status = await api.clearOpenAiKey();
+      setOpenAiKeyConfigured(status.configured);
+      setOpenAiKeySavedInDashboard(status.savedInDashboard);
+      setNotice(status.configured ? 'Se quitó la clave guardada; sigue activa la clave del servidor.' : 'Se quitó la API key.');
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo quitar la API key'); }
+    finally { setSavingOpenAiKey(false); }
+  }
+
+  async function sendAdminAssistantMessage(event: FormEvent) {
+    event.preventDefault();
+    const content = adminMessageDraft.trim();
+    if (!content || adminAssistantBusy) return;
+    const nextMessages = [...adminMessages, { role: 'user' as const, content }];
+    setAdminMessages(nextMessages);
+    setAdminMessageDraft('');
+    setAdminAssistantBusy(true);
+    setAdminProposal(null);
+    try {
+      const result = await api.agentAssistant(nextMessages);
+      setAdminMessages([...nextMessages, { role: 'assistant', content: result.reply }]);
+      setAdminProposal(result.configuration);
+    } catch (reason) {
+      setAdminMessages(nextMessages);
+      setError(reason instanceof Error ? reason.message : 'No se pudo consultar al asistente');
+    } finally { setAdminAssistantBusy(false); }
+  }
+
+  async function applyAdminProposal() {
+    if (!configuration || !adminProposal || savingConfiguration) return;
+    setSavingConfiguration(true);
+    try {
+      const result = await api.publishAgentConfiguration(configuration.version, adminProposal);
+      setConfiguration(result.current);
+      setConfigurationDraft(result.current);
+      setHistory(result.history);
+      setAdminProposal(null);
+      setNotice(`Cambios aplicados · configuración v${result.current.version}`);
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudieron aplicar los cambios'); }
     finally { setSavingConfiguration(false); }
   }
 
@@ -523,6 +610,7 @@ export function App() {
     { key: 'orders', label: 'Pedidos', icon: ClipboardList },
     { key: 'menu', label: 'Productos', icon: Package },
     { key: 'agent', label: 'Agente', icon: WandSparkles },
+    { key: 'settings', label: 'Ajustes', icon: Settings2 },
   ];
 
   return <main className={`dashboard ${page === 'inbox' && mobileChatOpen ? 'mobile-chat-open' : ''}`}>
@@ -598,6 +686,22 @@ export function App() {
       {menuProductEditor && configurationDraft && <MenuProductDrawer key={menuProductEditor.code || 'new-product'} product={menuProductEditor} categories={configurationDraft.menuCategories} onSave={saveMenuProduct} onDelete={removeMenuProduct} onClose={() => setMenuProductEditor(null)} />}
     </section>}
 
+    {page === 'settings' && <section className="page-workspace admin-settings-page">
+      <header className="page-heading"><div><span className="eyebrow">ADMINISTRACIÓN SEGURA</span><h1>Ajustes</h1><p>Configura OpenAI y administra el agente mediante chat.</p></div>{configuration && <div className="version-badge"><span>CONFIGURACIÓN</span><b>v{configuration.version}</b></div>}</header>
+      {loadingConfiguration || !configuration || !configurationDraft ? <div className="page-loading">Cargando ajustes…</div> : <div className="admin-settings-layout">
+        <section className="settings-section openai-key-section"><div className="settings-section-title"><div className="settings-icon violet"><ShieldCheck size={17} /></div><div><h2>OpenAI API key</h2><p>La clave se cifra en el servidor y nunca vuelve a mostrarse.</p></div><span className={`key-status ${openAiKeyConfigured ? 'configured' : ''}`}><i />{openAiKeyConfigured ? 'Configurada' : 'Falta configurar'}</span></div>
+          <form className="openai-key-form" onSubmit={(event) => void saveOpenAiKey(event)}><label className="field-label">{openAiKeySavedInDashboard ? 'Pega una nueva clave para reemplazarla' : 'API key'}<input type="password" autoComplete="new-password" value={openAiKey} onChange={(event) => setOpenAiKey(event.target.value)} placeholder={openAiKeySavedInDashboard ? 'Clave guardada · no visible' : 'sk-…'} /></label><button className="primary-button" disabled={savingOpenAiKey || !openAiKey.trim()}>{savingOpenAiKey ? 'Guardando…' : openAiKeySavedInDashboard ? 'Reemplazar clave' : 'Guardar clave'}<Check size={15} /></button>{openAiKeySavedInDashboard && <button type="button" className="secondary-button remove-key-button" disabled={savingOpenAiKey} onClick={() => void clearOpenAiKey()}>Quitar clave guardada</button>}</form>
+          <p className="key-security-note">El worker toma los cambios sin reiniciarse. Para cifrar la clave, configura una vez <code>AGENT_SECRETS_ENCRYPTION_KEY</code> en el `.env` del servidor usando un valor aleatorio de 64 caracteres hexadecimales.</p>
+        </section>
+        <section className="settings-section admin-chat-section"><div className="settings-section-title"><div className="settings-icon gold"><Sparkles size={17} /></div><div><h2>Asistente de configuración</h2><p>Pide cambios en instrucciones, conocimiento, productos, categorías e imagen.</p></div></div>
+          <div className="admin-chat-messages">{adminMessages.length === 0 && <div className="admin-chat-empty"><MessageCircle size={22} /><b>¿Qué quieres cambiar?</b><span>Ejemplo: “Agrega una categoría temporal y mueve ahí los frappés”.</span></div>}{adminMessages.map((message, index) => <article className={`admin-chat-message ${message.role}`} key={`${message.role}-${index}`}><span>{message.role === 'user' ? 'Tú' : 'Asistente'}</span><p>{message.content}</p></article>)}{adminAssistantBusy && <div className="admin-chat-thinking"><i /><i /><i /> Preparando propuesta…</div>}</div>
+          {adminProposal && <div className="admin-proposal"><div><b>Propuesta lista para revisar</b><span>{changedConfigurationLabels(configuration, adminProposal).join(' · ') || 'Sin cambios detectados'}</span></div><button type="button" className="secondary-button" onClick={() => setAdminProposal(null)}>Descartar</button><button type="button" className="primary-button" disabled={savingConfiguration} onClick={() => void applyAdminProposal()}>{savingConfiguration ? 'Publicando…' : 'Revisar y publicar'}<Check size={15} /></button></div>}
+          <form className="admin-chat-form" onSubmit={(event) => void sendAdminAssistantMessage(event)}><textarea rows={2} maxLength={3000} value={adminMessageDraft} onChange={(event) => setAdminMessageDraft(event.target.value)} placeholder={openAiKeyConfigured ? 'Describe el cambio que necesitas…' : 'Configura primero la API key de OpenAI'} disabled={!openAiKeyConfigured || adminAssistantBusy} /><button type="submit" className="primary-button" disabled={!openAiKeyConfigured || adminAssistantBusy || !adminMessageDraft.trim()} aria-label="Enviar solicitud"><Send size={16} /></button></form>
+          <small className="admin-chat-footnote">El asistente prepara una propuesta; solo se publica cuando tú lo eliges. Las herramientas disponibles siguen limitadas al código del CRM.</small>
+        </section>
+      </div>}
+    </section>}
+
     {page === 'agent' && <section className="page-workspace agent-page"><header className="page-heading"><div><span className="eyebrow">CONFIGURACIÓN Y CONOCIMIENTO</span><h1>Agente</h1><p>Actualiza instrucciones y datos de referencia. Cada publicación queda en el historial.</p></div>{configuration && <div className="version-badge"><span>PUBLICADA</span><b>v{configuration.version}</b></div>}</header>{loadingConfiguration || !configurationDraft || !configuration ? <div className="page-loading">Cargando configuración…</div> : <div className="agent-settings-layout"><form className="agent-settings-form" onSubmit={(event) => void publishConfiguration(event)}><div className="settings-section"><div className="settings-section-title"><div className="settings-icon"><Sparkles size={17} /></div><div><h2>Comportamiento</h2><p>Personaliza el estilo y la forma de atender.</p></div></div><label className="field-label">Modelo de OpenAI<input maxLength={100} value={configurationDraft.model} onChange={(event) => setConfigurationDraft({ ...configurationDraft, model: event.target.value })} placeholder="gpt-6-luna" /><small>Usa un identificador disponible en tu proyecto de OpenAI.</small></label><label className="field-label">Instrucciones adicionales<textarea rows={7} maxLength={20_000} value={configurationDraft.instructions} onChange={(event) => setConfigurationDraft({ ...configurationDraft, instructions: event.target.value })} placeholder="Tono, preferencias y contexto adicional para el agente…" /><small>Las reglas de seguridad y validación de pedidos del sistema se mantienen protegidas.</small></label></div>
         <div className="settings-section"><div className="settings-section-title"><div className="settings-icon blue"><FileText size={17} /></div><div><h2>Conocimiento del negocio</h2><p>Esta información reemplaza el documento usado como referencia inicial.</p></div></div><label className="field-label">Documento de referencia<textarea className="knowledge-editor" rows={22} maxLength={60_000} value={configurationDraft.knowledge} onChange={(event) => setConfigurationDraft({ ...configurationDraft, knowledge: event.target.value })} /><small>{configurationDraft.knowledge.length.toLocaleString('es-GT')} / 60,000 caracteres</small></label></div>
         <div className="settings-section"><div className="settings-section-title"><div className="settings-icon gold"><WandSparkles size={17} /></div><div><h2>Herramientas</h2><p>Activa las acciones de negocio disponibles para el agente.</p></div></div><div className="tool-toggle"><span><b>Enviar imagen del menú</b><small>Envía la imagen de menú cuando el cliente la solicita.</small></span><button type="button" className={`switch ${configurationDraft.tools.send_catalog_image ? 'on' : ''}`} role="switch" aria-checked={configurationDraft.tools.send_catalog_image} onClick={() => setConfigurationDraft({ ...configurationDraft, tools: { ...configurationDraft.tools, send_catalog_image: !configurationDraft.tools.send_catalog_image } })}><i /></button></div><div className="tool-toggle"><span><b>Registrar pedidos</b><small>Guarda pedidos aceptados y calcula el total desde el catálogo.</small></span><button type="button" className={`switch ${configurationDraft.tools.create_customer_order ? 'on' : ''}`} role="switch" aria-checked={configurationDraft.tools.create_customer_order} onClick={() => setConfigurationDraft({ ...configurationDraft, tools: { ...configurationDraft.tools, create_customer_order: !configurationDraft.tools.create_customer_order } })}><i /></button></div><div className="tool-toggle"><span><b>Transferir al equipo</b><small>Herramienta esencial para casos que necesitan revisión humana.</small></span><button type="button" className="switch on locked" role="switch" aria-checked="true" disabled title="Siempre activa por seguridad"><i /></button></div></div>
@@ -608,6 +712,6 @@ export function App() {
     {imagePreviewUrl && <div className="image-dialog-backdrop" onClick={() => setImagePreviewUrl(null)}><section className="image-dialog" role="dialog" aria-modal="true" aria-label="Vista previa de imagen" onClick={(event) => event.stopPropagation()}><button type="button" className="image-dialog-close" onClick={() => setImagePreviewUrl(null)} aria-label="Cerrar imagen"><X size={20} /></button><img src={imagePreviewUrl} alt="Imagen del mensaje ampliada" /></section></div>}
 
     {(notice || error) && <div className={`toast ${error ? 'error' : ''}`} role="status"><span>{error || notice}</span><button onClick={() => { setError(''); setNotice(''); }} aria-label="Cerrar"><X size={15} /></button></div>}
-    <nav className="mobile-tabs"><button className={page === 'inbox' ? 'active' : ''} onClick={() => { setPage('inbox'); setMobileChatOpen(false); }}><Inbox size={17} />Bandeja</button><button className={page === 'contacts' ? 'active' : ''} onClick={() => { setPage('contacts'); setMobileChatOpen(false); setFilter('all'); }}><Users size={17} />Contactos</button><button className={page === 'orders' ? 'active' : ''} onClick={() => { setPage('orders'); setMobileChatOpen(false); }}><ClipboardList size={17} />Pedidos</button><button className={page === 'menu' ? 'active' : ''} onClick={() => { setPage('menu'); setMobileChatOpen(false); }}><Package size={17} />Productos</button><button className={page === 'agent' ? 'active' : ''} onClick={() => { setPage('agent'); setMobileChatOpen(false); }}><WandSparkles size={17} />Agente</button></nav>
+    <nav className="mobile-tabs"><button className={page === 'inbox' ? 'active' : ''} onClick={() => { setPage('inbox'); setMobileChatOpen(false); }}><Inbox size={17} />Bandeja</button><button className={page === 'contacts' ? 'active' : ''} onClick={() => { setPage('contacts'); setMobileChatOpen(false); setFilter('all'); }}><Users size={17} />Contactos</button><button className={page === 'orders' ? 'active' : ''} onClick={() => { setPage('orders'); setMobileChatOpen(false); }}><ClipboardList size={17} />Pedidos</button><button className={page === 'menu' ? 'active' : ''} onClick={() => { setPage('menu'); setMobileChatOpen(false); }}><Package size={17} />Productos</button><button className={page === 'agent' ? 'active' : ''} onClick={() => { setPage('agent'); setMobileChatOpen(false); }}><WandSparkles size={17} />Agente</button><button className={page === 'settings' ? 'active' : ''} onClick={() => { setPage('settings'); setMobileChatOpen(false); }}><Settings2 size={17} />Ajustes</button></nav>
   </main>;
 }

@@ -61,9 +61,6 @@ const normalizedTestPhoneNumber = agentTestPhoneNumber?.replace(/\D/g, '');
 if (agentTestMode === 'true' && (!normalizedTestPhoneNumber || normalizedTestPhoneNumber.length < 8 || normalizedTestPhoneNumber.length > 15)) {
   throw new Error('Set AGENT_TEST_PHONE_NUMBER to a valid phone number when AGENT_TEST_MODE=true');
 }
-if (agentEnabled === 'true' && !openAiApiKey) {
-  throw new Error('Set OPENAI_API_KEY to enable the AI agent');
-}
 if (agentEnabled === 'true' && !metaAccessToken) {
   throw new Error('Set META_ACCESS_TOKEN to enable agent replies');
 }
@@ -101,6 +98,9 @@ process.once('SIGTERM', () => shutdown.abort());
 
 try {
   await db.$connect();
+  if (agentEnabled === 'true' && !openAiApiKey && !await agentConfiguration.getOpenAiApiKey()) {
+    throw new Error('Configure OPENAI_API_KEY or save an OpenAI API key in CRM settings');
+  }
   console.info('Background worker connected');
   const pushTask = pushNotificationsEnabled === 'true'
     ? createFirebaseFcmSender(firebaseServiceAccountPath!, pushDevices).then((send) => {
