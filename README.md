@@ -65,6 +65,41 @@ Configura `CONVERSATIONS_API_TOKEN` en el `.env` del servidor con un valor aleat
 - `GET /conversations?limit=20` devuelve los hilos ordenados por el mensaje más recientemente guardado.
 - `GET /conversations/:id/messages?limit=20` devuelve el historial del hilo, con los mensajes más recientemente guardados primero. Usa el `id` que devuelve la lista.
 
+## Aplicación móvil Android
+
+La app está en `apps/mobile` y usa React, Vite, Capacitor 8 y componentes con el estilo shadcn/ui. La sesión inicia con una cuenta individual de administrador; no se coloca el token de Meta ni un token compartido dentro del APK. En Android, el token de sesión se guarda mediante Android Keystore. El servidor permite los orígenes nativos `https://localhost` y `capacitor://localhost`; modifica `CRM_ALLOWED_ORIGINS` si cambias el origen de Capacitor.
+
+Antes de entrar, despliega la versión que contiene `/auth/login`; el deploy aplica la migración de `StaffUser` y `StaffSession`. Luego, desde una sesión SSH en la raíz del sitio de CloudPanel, crea una cuenta por administrador. Elige el correo y una contraseña nueva de al menos 14 caracteres; no hay credenciales predeterminadas. La contraseña se solicita sin mostrarla:
+
+```sh
+read -rp 'Correo del administrador: ' CRM_ADMIN_EMAIL
+read -rsp 'Contraseña (mínimo 14 caracteres): ' CRM_ADMIN_PASSWORD; echo
+export CRM_ADMIN_PASSWORD
+export CRM_ADMIN_EMAIL
+node --env-file-if-exists=.env dist/scripts/create-admin.js
+unset CRM_ADMIN_EMAIL CRM_ADMIN_PASSWORD
+```
+
+Repite el comando con el correo distinto de cada socio. No se exponen rutas públicas de registro. En desarrollo web, Vite reenvía `/auth` y `/conversations` al CRM para evitar CORS; puedes cambiar el destino con `VITE_API_PROXY_TARGET`. Al compilar Android, `VITE_API_BASE_URL` permite elegir otro servidor. El `appId` para registrar Android en Firebase es `gt.dulcetentacion.customercrm`.
+
+```sh
+cd apps/mobile
+cp .env.example .env
+npm install
+npm run dev
+```
+
+Para compilar y abrir Android Studio:
+
+```sh
+npm run android:add
+npm run build
+npm run cap:sync
+npm run android:open
+```
+
+El primer build funcional incluye bandeja, búsqueda, historial, envío de texto (que toma el control del agente), pausa/reactivación y reset de contexto. El proyecto ya declara el plugin de notificaciones de Capacitor, pero la entrega de push aún necesita crear el proyecto Firebase, agregar `google-services.json` y conectar el registro del dispositivo y el envío desde el servidor. La tarjeta de ajustes muestra ese estado como pendiente.
+
 En el historial, cada mensaje incluye `deliveryStatus`, con el último `status` y su fecha `occurredAt`. El campo es `null` para mensajes entrantes y salientes sin estado recibido. Los estados se ordenan por la fecha del evento de Meta, aunque los webhooks lleguen desordenados.
 
 Las dos rutas responden con `items` y `nextCursor`. Para avanzar, envía el valor en `cursor` al mismo endpoint. Un cursor nulo indica que se alcanzó el final. `limit` admite de 1 a 100. El hilo se agrupa por cuenta, número comercial y BSUID. Los mensajes sin BSUID se agrupan con el teléfono disponible, por lo que un historial antiguo basado solo en teléfono puede aparecer separado.
