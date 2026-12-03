@@ -50,6 +50,26 @@ export interface AgentToolSettings {
   create_customer_order: boolean;
   request_human_handoff: true;
 }
+export interface AgentToolParameter {
+  name: string;
+  type: 'string' | 'number' | 'integer' | 'boolean' | 'enum';
+  description: string;
+  required: boolean;
+  enumValues: string[];
+}
+export type AgentCustomToolAction =
+  | { type: 'send_message'; textTemplate: string }
+  | { type: 'send_image'; imageUrlTemplate: string }
+  | { type: 'send_message_with_image'; imageUrlTemplate: string; captionTemplate: string }
+  | { type: 'http_request'; method: 'GET' | 'POST' | 'PUT' | 'PATCH'; url: string; headers: Array<{ name: string; value: string }>; bodyTemplate: string | null };
+export interface AgentCustomTool {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  parameters: AgentToolParameter[];
+  action: AgentCustomToolAction;
+}
 export interface AgentMenuProduct {
   code: string;
   category: string;
@@ -69,6 +89,7 @@ export interface AgentConfiguration {
   menuItems: AgentMenuProduct[];
   menuCategories: string[];
   tools: AgentToolSettings;
+  customTools: AgentCustomTool[];
   updatedBy: string | null;
   updatedAt: string;
 }
@@ -78,7 +99,7 @@ export interface AgentConfigurationRevision {
   updatedBy: string | null;
   createdAt: string;
 }
-export type AgentConfigurationInput = Pick<AgentConfiguration, 'model' | 'instructions' | 'operationalRules' | 'knowledge' | 'menuImageUrl' | 'menuItems' | 'menuCategories' | 'tools'>;
+export type AgentConfigurationInput = Pick<AgentConfiguration, 'model' | 'instructions' | 'operationalRules' | 'knowledge' | 'menuImageUrl' | 'menuItems' | 'menuCategories' | 'tools' | 'customTools'>;
 export interface AdminAssistantMessage { role: 'user' | 'assistant'; content: string }
 
 export function readSession() { return window.sessionStorage.getItem(sessionStorageKey); }

@@ -8,7 +8,7 @@ import {
   UserRound, Users, WandSparkles, X,
 } from 'lucide-react';
 import {
-  api, clearSession, readSession, storeSession, type AdminAssistantMessage, type AgentConfiguration, type AgentConfigurationInput, type AgentConfigurationRevision, type AgentMenuProduct,
+  api, clearSession, readSession, storeSession, type AdminAssistantMessage, type AgentConfiguration, type AgentConfigurationInput, type AgentConfigurationRevision, type AgentMenuProduct, type AgentCustomTool, type AgentToolParameter,
   type AgentState, type Conversation, type ConversationMessage, type CustomerOrder,
 } from './lib/api';
 
@@ -105,6 +105,7 @@ function changedConfigurationLabels(current: AgentConfiguration, proposed: Agent
     [JSON.stringify(current.menuItems) !== JSON.stringify(proposed.menuItems), 'Productos'],
     [JSON.stringify(current.menuCategories) !== JSON.stringify(proposed.menuCategories), 'Categorías'],
     [JSON.stringify(current.tools) !== JSON.stringify(proposed.tools), 'Herramientas'],
+    [JSON.stringify(current.customTools) !== JSON.stringify(proposed.customTools), 'Herramientas personalizadas'],
   ];
   return labels.filter(([changed]) => changed).map(([, label]) => label);
 }
@@ -126,6 +127,7 @@ function configurationProposalChanges(current: AgentConfiguration, proposed: Age
   }
   for (const product of current.menuItems) if (!newProducts.has(product.code)) changes.push({ label: `Producto eliminado · ${product.name}`, before: `${product.category} · Q${product.price}`, after: 'Se eliminará' });
   if (JSON.stringify(current.tools) !== JSON.stringify(proposed.tools)) changes.push({ label: 'Herramientas', before: JSON.stringify(current.tools), after: JSON.stringify(proposed.tools) });
+  if (JSON.stringify(current.customTools) !== JSON.stringify(proposed.customTools)) changes.push({ label: 'Herramientas personalizadas', before: JSON.stringify(current.customTools, null, 2), after: JSON.stringify(proposed.customTools, null, 2) });
   return changes;
 }
 
@@ -160,6 +162,50 @@ function MenuProductDrawer({ product, categories, onSave, onDelete, onClose }: {
   </div>;
 }
 
+function CustomToolEditor({ tool, onSave, onDelete, onClose }: {
+  tool: AgentCustomTool;
+  onSave: (tool: AgentCustomTool) => void;
+  onDelete: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState(tool);
+  const httpAction = draft.action.type === 'http_request' ? draft.action : null;
+  const imageAction = draft.action.type === 'send_image' || draft.action.type === 'send_message_with_image' ? draft.action : null;
+  const updateHttpAction = (patch: Partial<Extract<AgentCustomTool['action'], { type: 'http_request' }>>) => setDraft((current) => current.action.type === 'http_request' ? { ...current, action: { ...current.action, ...patch } } : current);
+  const updateParameter = (index: number, patch: Partial<AgentToolParameter>) => setDraft((current) => ({ ...current, parameters: current.parameters.map((parameter, i) => i === index ? { ...parameter, ...patch } : parameter) }));
+  const setActionType = (type: AgentCustomTool['action']['type']) => setDraft((current) => {
+    if (type === 'send_message') return { ...current, action: { type, textTemplate: current.action.type === type ? current.action.textTemplate : '' } };
+    if (type === 'send_image') return { ...current, action: { type, imageUrlTemplate: current.action.type === type ? current.action.imageUrlTemplate : '' } };
+    if (type === 'send_message_with_image') return { ...current, action: { type, imageUrlTemplate: current.action.type === type ? current.action.imageUrlTemplate : '', captionTemplate: current.action.type === type ? current.action.captionTemplate : '' } };
+    return { ...current, action: current.action.type === type ? current.action : { type, method: 'POST', url: '', headers: [], bodyTemplate: '{\n  "example": {{parameter}}\n}' } };
+  });
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [onClose]);
+  return <div className="drawer-backdrop tool-editor-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><aside className="product-drawer tool-editor-drawer" role="dialog" aria-modal="true" aria-labelledby="tool-editor-title">
+    <header><div><span className="eyebrow">HERRAMIENTA PERSONALIZADA</span><h2 id="tool-editor-title">{tool.name ? `Editar ${tool.name}` : 'Nueva herramienta'}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Cerrar"><X size={18} /></button></header>
+    <div className="drawer-fields tool-editor-fields">
+      <div className="tool-form-grid"><label className="field-label">Nombre para la IA<input value={draft.name} maxLength={64} onChange={(event) => setDraft({ ...draft, name: event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/^[^a-z]+/, '') })} placeholder="consultar_puntos" /><small>snake_case, empieza con letra.</small></label><label className="field-label">ID interno<input value={draft.id || 'Se genera al guardar'} readOnly /></label></div>
+      <label className="field-label">Descripción para la IA<textarea rows={3} maxLength={500} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} placeholder="Qué hace y en qué casos debe usarla…" /></label>
+      <label className="drawer-check"><input type="checkbox" checked={draft.enabled} onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })} /> Activada para el agente</label>
+      <div className="custom-tool-parameters"><div className="custom-tool-heading"><div><b>Parámetros</b><small>Datos que la IA debe llenar al llamar esta herramienta.</small></div><button type="button" className="secondary-button" disabled={draft.parameters.length >= 16} onClick={() => setDraft({ ...draft, parameters: [...draft.parameters, { name: `param_${draft.parameters.length + 1}`, type: 'string', description: '', required: true, enumValues: [] }] })}><Plus size={13} />Agregar campo</button></div>
+        {draft.parameters.map((parameter, index) => <div className="custom-tool-param" key={`${parameter.name}-${index}`}><div className="tool-form-grid"><label className="field-label">Nombre<input value={parameter.name} maxLength={64} onChange={(event) => updateParameter(index, { name: event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/^[^a-z]+/, '') })} placeholder="customer_phone" /></label><label className="field-label">Tipo<select value={parameter.type} onChange={(event) => updateParameter(index, { type: event.target.value as AgentToolParameter['type'], enumValues: event.target.value === 'enum' ? (parameter.enumValues.length ? parameter.enumValues : ['opcion_1']) : [] })}><option value="string">Texto</option><option value="number">Número</option><option value="integer">Entero</option><option value="boolean">Sí / No</option><option value="enum">Lista de opciones</option></select></label></div><label className="field-label">Descripción del parámetro<input value={parameter.description} maxLength={300} onChange={(event) => updateParameter(index, { description: event.target.value })} placeholder="Número celular del socio" /></label>{parameter.type === 'enum' && <label className="field-label">Opciones separadas por coma<input value={parameter.enumValues.join(', ')} onChange={(event) => updateParameter(index, { enumValues: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} /></label>}<div className="param-controls"><label className="drawer-check"><input type="checkbox" checked={parameter.required} onChange={(event) => updateParameter(index, { required: event.target.checked })} /> Obligatorio</label><button type="button" className="menu-remove" onClick={() => setDraft({ ...draft, parameters: draft.parameters.filter((_, i) => i !== index) })}>Quitar</button></div></div>)}
+      </div>
+      <label className="field-label">Acción<select value={draft.action.type} onChange={(event) => setActionType(event.target.value as AgentCustomTool['action']['type'])}><option value="send_message">Meta · Enviar mensaje</option><option value="send_image">Meta · Enviar imagen</option><option value="send_message_with_image">Meta · Enviar mensaje con imagen</option><option value="http_request">Solicitud HTTP</option></select></label>
+      {draft.action.type === 'send_message' && <label className="field-label">Texto a enviar<textarea rows={4} maxLength={4000} value={draft.action.textTemplate} onChange={(event) => setDraft((current) => current.action.type === 'send_message' ? { ...current, action: { ...current.action, textTemplate: event.target.value } } : current)} placeholder="Tu saldo actual es {{points}} puntos." /><small>Usa {'{{nombre_parametro}}'} para insertar valores.</small></label>}
+      {imageAction && <><label className="field-label">URL HTTPS de imagen<input maxLength={2048} value={imageAction.imageUrlTemplate} onChange={(event) => setDraft((current) => current.action.type === 'send_image' || current.action.type === 'send_message_with_image' ? { ...current, action: { ...current.action, imageUrlTemplate: event.target.value } } : current)} placeholder="https://dulcetentaciongt.com/imagen.jpg" /><small>Meta debe poder acceder públicamente a la imagen. Puedes insertar parámetros con {'{{nombre_parametro}}'}.</small></label>{draft.action.type === 'send_message_with_image' && <label className="field-label">Texto junto a la imagen<textarea rows={3} maxLength={1000} value={draft.action.captionTemplate} onChange={(event) => setDraft((current) => current.action.type === 'send_message_with_image' ? { ...current, action: { ...current.action, captionTemplate: event.target.value } } : current)} placeholder="Te comparto la información solicitada 😊" /><small>Este texto se envía como pie de foto de WhatsApp.</small></label>}</>}
+      {httpAction && <>
+        <div className="tool-form-grid"><label className="field-label">Método<select value={httpAction.method} onChange={(event) => updateHttpAction({ method: event.target.value as 'GET' | 'POST' | 'PUT' | 'PATCH' })}><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option></select></label><label className="field-label">URL HTTPS<input value={httpAction.url} onChange={(event) => updateHttpAction({ url: event.target.value })} placeholder="https://api.example.com/customers/{{phone}}" /></label></div>
+        <div className="custom-tool-parameters"><div className="custom-tool-heading"><div><b>Headers</b><small>Para Authorization usa {'{{secret:ENV_NAME}}'}.</small></div><button type="button" className="secondary-button" disabled={httpAction.headers.length >= 10} onClick={() => updateHttpAction({ headers: [...httpAction.headers, { name: 'Content-Type', value: 'application/json' }] })}><Plus size={13} />Agregar</button></div>{httpAction.headers.map((header, index) => <div className="tool-form-grid" key={index}><label className="field-label">Nombre<input value={header.name} onChange={(event) => updateHttpAction({ headers: httpAction.headers.map((item, i) => i === index ? { ...item, name: event.target.value } : item) })} /></label><label className="field-label">Valor<input value={header.value} onChange={(event) => updateHttpAction({ headers: httpAction.headers.map((item, i) => i === index ? { ...item, value: event.target.value } : item) })} /></label></div>)}</div>
+        <label className="field-label">Body JSON<textarea rows={5} maxLength={8000} value={httpAction.bodyTemplate ?? ''} onChange={(event) => updateHttpAction({ bodyTemplate: event.target.value || null })} placeholder={'{\n  "phone": {{phone}}\n}'} /><small>Deja el body vacío para GET. Inserta variables como JSON con {'{{phone}}'} sin comillas.</small></label>
+      </>}
+    </div>
+    <footer>{tool.id && <button type="button" className="drawer-delete" onClick={() => onDelete(tool.id)}>Eliminar</button>}<button type="button" className="secondary-button" onClick={onClose}>Cancelar</button><button type="button" className="primary-button" onClick={() => onSave(draft)}>Guardar herramienta</button></footer>
+  </aside></div>;
+}
+
 export function App() {
   const [user, setUser] = useState<AdminUser | null>(null);
   const [ready, setReady] = useState(false);
@@ -187,6 +233,7 @@ export function App() {
   const [configuration, setConfiguration] = useState<AgentConfiguration | null>(null);
   const [configurationDraft, setConfigurationDraft] = useState<AgentConfiguration | null>(null);
   const [menuProductEditor, setMenuProductEditor] = useState<AgentMenuProduct | null>(null);
+  const [customToolEditor, setCustomToolEditor] = useState<AgentCustomTool | null>(null);
   const [menuCategoryFilter, setMenuCategoryFilter] = useState('all');
   const [newMenuCategoryName, setNewMenuCategoryName] = useState('');
   const [openAiKey, setOpenAiKey] = useState('');
@@ -233,6 +280,7 @@ export function App() {
     JSON.stringify(configuration.menuItems) !== JSON.stringify(configurationDraft.menuItems) ||
     JSON.stringify(configuration.menuCategories) !== JSON.stringify(configurationDraft.menuCategories) ||
     JSON.stringify(configuration.tools) !== JSON.stringify(configurationDraft.tools)
+    || JSON.stringify(configuration.customTools) !== JSON.stringify(configurationDraft.customTools)
   ));
   const filteredConversations = useMemo(() => conversations.filter((conversation) => {
     const query = search.trim().toLocaleLowerCase();
@@ -477,6 +525,7 @@ export function App() {
         menuItems: configurationDraft.menuItems,
         menuCategories: configurationDraft.menuCategories,
         tools: configurationDraft.tools,
+        customTools: configurationDraft.customTools,
       });
       setConfiguration(result.current);
       setConfigurationDraft(result.current);
@@ -664,6 +713,35 @@ export function App() {
     });
   }
 
+  function createNewCustomTool() {
+    if (!configurationDraft || configurationDraft.customTools.length >= 25) return;
+    setCustomToolEditor({ id: '', name: '', description: '', enabled: true, parameters: [], action: { type: 'send_message', textTemplate: '' } });
+  }
+
+  function saveCustomTool(toolDraft: AgentCustomTool) {
+    if (!configurationDraft || !toolDraft.name.trim() || toolDraft.description.trim().length < 8) {
+      setError('Completa el nombre y una descripción clara para la IA.');
+      return;
+    }
+    const id = toolDraft.id || `tool_${crypto.randomUUID().replaceAll('-', '').slice(0, 24)}`;
+    const tool = { ...toolDraft, id, name: toolDraft.name.trim(), description: toolDraft.description.trim() };
+    const duplicate = configurationDraft.customTools.some((item) => item.name === tool.name && item.id !== id);
+    if (duplicate) { setError('Ya existe una herramienta con ese nombre.'); return; }
+    const customTools = configurationDraft.customTools.some((item) => item.id === id)
+      ? configurationDraft.customTools.map((item) => item.id === id ? tool : item)
+      : [...configurationDraft.customTools, tool];
+    setConfigurationDraft({ ...configurationDraft, customTools });
+    setCustomToolEditor(null);
+    setNotice('Herramienta guardada en el borrador. Publícala para que el agente pueda usarla.');
+  }
+
+  function removeCustomTool(id: string) {
+    if (!configurationDraft) return;
+    setConfigurationDraft({ ...configurationDraft, customTools: configurationDraft.customTools.filter((tool) => tool.id !== id) });
+    setCustomToolEditor(null);
+    setNotice('Herramienta eliminada del borrador. Publica los cambios para aplicarlos.');
+  }
+
   async function logout() {
     try { await api.logout(); } catch { /* The session can already have expired. */ }
     clearSession();
@@ -770,8 +848,9 @@ export function App() {
     {page === 'agent' && <section className="page-workspace agent-page"><header className="page-heading"><div><span className="eyebrow">CONFIGURACIÓN Y CONOCIMIENTO</span><h1>Agente</h1><p>Actualiza instrucciones y datos de referencia. Cada publicación queda en el historial.</p></div>{configuration && <div className="version-badge"><span>PUBLICADA</span><b>v{configuration.version}</b></div>}</header>{loadingConfiguration || !configurationDraft || !configuration ? <div className="page-loading">Cargando configuración…</div> : <div className="agent-settings-layout"><form className="agent-settings-form" onSubmit={(event) => void publishConfiguration(event)}><div className="settings-section"><div className="settings-section-title"><div className="settings-icon"><Sparkles size={17} /></div><div><h2>Comportamiento</h2><p>Personaliza el estilo y la forma de atender.</p></div></div><label className="field-label">Modelo de OpenAI<input maxLength={100} value={configurationDraft.model} onChange={(event) => setConfigurationDraft({ ...configurationDraft, model: event.target.value })} placeholder="gpt-6-luna" /><small>Usa un identificador disponible en tu proyecto de OpenAI.</small></label><label className="field-label">Instrucciones adicionales<textarea rows={7} maxLength={20_000} value={configurationDraft.instructions} onChange={(event) => setConfigurationDraft({ ...configurationDraft, instructions: event.target.value })} placeholder="Tono, preferencias y contexto adicional para el agente…" /><small>Las protecciones técnicas y validaciones de datos siguen activas automáticamente.</small></label><label className="field-label">Reglas operativas<textarea rows={10} maxLength={30_000} value={configurationDraft.operationalRules} onChange={(event) => setConfigurationDraft({ ...configurationDraft, operationalRules: event.target.value })} placeholder="Anticipación, urgencias, fotos, pedidos y cuándo transferir al personal…" /><small>Estas reglas comerciales llegan al agente y también las puede revisar y editar el asistente administrativo. {configurationDraft.operationalRules.length.toLocaleString('es-GT')} / 30,000 caracteres.</small></label></div>
         <div className="settings-section"><div className="settings-section-title"><div className="settings-icon blue"><FileText size={17} /></div><div><h2>Conocimiento del negocio</h2><p>Esta información reemplaza el documento usado como referencia inicial.</p></div></div><label className="field-label">Documento de referencia<textarea className="knowledge-editor" rows={22} maxLength={60_000} value={configurationDraft.knowledge} onChange={(event) => setConfigurationDraft({ ...configurationDraft, knowledge: event.target.value })} /><small>{configurationDraft.knowledge.length.toLocaleString('es-GT')} / 60,000 caracteres</small></label></div>
         <div className="settings-section"><div className="settings-section-title"><div className="settings-icon gold"><WandSparkles size={17} /></div><div><h2>Herramientas</h2><p>Activa las acciones de negocio disponibles para el agente.</p></div></div><div className="tool-toggle"><span><b>Enviar imagen del menú</b><small>Envía la imagen de menú cuando el cliente la solicita.</small></span><button type="button" className={`switch ${configurationDraft.tools.send_catalog_image ? 'on' : ''}`} role="switch" aria-checked={configurationDraft.tools.send_catalog_image} onClick={() => setConfigurationDraft({ ...configurationDraft, tools: { ...configurationDraft.tools, send_catalog_image: !configurationDraft.tools.send_catalog_image } })}><i /></button></div><div className="tool-toggle"><span><b>Registrar pedidos</b><small>Guarda pedidos aceptados y calcula el total desde el catálogo.</small></span><button type="button" className={`switch ${configurationDraft.tools.create_customer_order ? 'on' : ''}`} role="switch" aria-checked={configurationDraft.tools.create_customer_order} onClick={() => setConfigurationDraft({ ...configurationDraft, tools: { ...configurationDraft.tools, create_customer_order: !configurationDraft.tools.create_customer_order } })}><i /></button></div><div className="tool-toggle"><span><b>Transferir al equipo</b><small>Herramienta esencial para casos que necesitan revisión humana.</small></span><button type="button" className="switch on locked" role="switch" aria-checked="true" disabled title="Siempre activa por seguridad"><i /></button></div></div>
+        <section className="settings-section custom-tools-section"><div className="settings-section-title"><div className="settings-icon gold"><WandSparkles size={17} /></div><div><h2>Herramientas personalizadas</h2><p>Define qué puede hacer el agente y qué datos debe completar.</p></div><button type="button" className="primary-button" disabled={configurationDraft.customTools.length >= 25} onClick={createNewCustomTool}><Plus size={14} />Agregar herramienta</button></div><p className="custom-tools-security">Las acciones de WhatsApp se envían mediante Meta. Las solicitudes HTTP solo permiten dominios listados en <code>AGENT_HTTP_ALLOWED_HOSTS</code> del API y worker. Para credenciales usa referencias <code>{'{{secret:ENV_NAME}}'}</code>; nunca escribas una clave directamente.</p><div className="custom-tool-list">{configurationDraft.customTools.map((tool) => <button type="button" key={tool.id} className={`custom-tool-card ${tool.enabled ? '' : 'disabled'}`} onClick={() => setCustomToolEditor({ ...tool, parameters: tool.parameters.map((parameter) => ({ ...parameter, enumValues: [...parameter.enumValues] })), action: tool.action.type === 'http_request' ? { ...tool.action, headers: tool.action.headers.map((header) => ({ ...header })) } : { ...tool.action } })}><span className="custom-tool-card-icon"><WandSparkles size={15} /></span><span className="custom-tool-card-main"><b>{tool.name}</b><small>{tool.description}</small></span><span className="custom-tool-badge">{tool.action.type === 'http_request' ? `${tool.action.method} · HTTP` : tool.action.type === 'send_message' ? 'Meta · texto' : tool.action.type === 'send_image' ? 'Meta · imagen' : 'Meta · texto + imagen'}</span><span className={`custom-tool-status ${tool.enabled ? 'active' : ''}`}>{tool.enabled ? 'Activa' : 'Pausada'}</span></button>)}{configurationDraft.customTools.length === 0 && <div className="custom-tools-empty">Todavía no hay herramientas personalizadas. El asistente también puede preparar una propuesta desde el chat flotante.</div>}</div></section>
         <div className="publish-bar"><span><ShieldCheck size={15} /> Publicar aplica la configuración en el siguiente mensaje.</span><button className="primary-button" disabled={savingConfiguration || !configurationDirty}>{savingConfiguration ? 'Publicando…' : 'Guardar y publicar'}<Check size={16} /></button></div>
-      </form><aside className="version-history"><div className="history-heading"><div><h2>Historial</h2><p>Publicaciones anteriores</p></div><span>{history.length}</span></div>{history.map((revision) => <article className={`revision-card ${revision.version === configuration.version ? 'latest' : ''}`} key={revision.version}><div className="revision-timeline"><i /></div><div className="revision-body"><div className="revision-title"><b>Versión {revision.version}</b>{revision.version === configuration.version && <span>ACTUAL</span>}</div><time>{new Date(revision.createdAt).toLocaleString('es-GT', { dateStyle: 'medium', timeStyle: 'short' })}</time><small>{revision.updatedBy || 'Sistema'} · {revision.model}</small>{revision.version !== configuration.version && <button disabled={restoringVersion !== null} onClick={() => void restoreConfiguration(revision)}><RotateCcw size={12} />{restoringVersion === revision.version ? 'Restaurando…' : 'Restaurar versión'}</button>}</div></article>)}</aside></div>}</section>}
+      </form><aside className="version-history"><div className="history-heading"><div><h2>Historial</h2><p>Publicaciones anteriores</p></div><span>{history.length}</span></div>{history.map((revision) => <article className={`revision-card ${revision.version === configuration.version ? 'latest' : ''}`} key={revision.version}><div className="revision-timeline"><i /></div><div className="revision-body"><div className="revision-title"><b>Versión {revision.version}</b>{revision.version === configuration.version && <span>ACTUAL</span>}</div><time>{new Date(revision.createdAt).toLocaleString('es-GT', { dateStyle: 'medium', timeStyle: 'short' })}</time><small>{revision.updatedBy || 'Sistema'} · {revision.model}</small>{revision.version !== configuration.version && <button disabled={restoringVersion !== null} onClick={() => void restoreConfiguration(revision)}><RotateCcw size={12} />{restoringVersion === revision.version ? 'Restaurando…' : 'Restaurar versión'}</button>}</div></article>)}</aside></div>}{customToolEditor && <CustomToolEditor tool={customToolEditor} onSave={saveCustomTool} onDelete={removeCustomTool} onClose={() => setCustomToolEditor(null)} />}</section>}
 
     <button type="button" className={`admin-chat-launcher ${adminChatOpen ? 'open' : ''}`} onClick={() => { const opening = !adminChatOpen; setAdminChatOpen(opening); if (opening && !configuration) void loadConfiguration(); }} aria-label={adminChatOpen ? 'Cerrar asistente' : 'Abrir asistente de configuración'}><MessageSquare size={19} /><span>Asistente</span>{adminProposal && <i />}</button>
     {adminChatOpen && <aside className="admin-chat-float" aria-label="Asistente de configuración">

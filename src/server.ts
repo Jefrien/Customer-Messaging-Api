@@ -13,6 +13,7 @@ import { buildApp } from './app.ts';
 import { createStaffAuthService } from './modules/auth/staff-auth.ts';
 import { createAgentConfigurationStore, defaultAgentKnowledge, defaultAgentOperationalRules, defaultAgentToolSettings } from './modules/agent/agent-configuration.ts';
 import { defaultAgentMenu, defaultAgentMenuCategories } from './modules/agent/agent-menu.ts';
+import { defaultAgentCustomTools } from './modules/agent/agent-tools.ts';
 
 const {
   META_WEBHOOK_VERIFY_TOKEN: verifyToken,
@@ -61,6 +62,7 @@ const agentConfiguration = createAgentConfigurationStore(db, async () => ({
   menuItems: defaultAgentMenu,
   menuCategories: defaultAgentMenuCategories,
   tools: defaultAgentToolSettings,
+  customTools: defaultAgentCustomTools,
 }));
 const pushDevices = createPushDeviceDirectory(db);
 const messageQueues = {

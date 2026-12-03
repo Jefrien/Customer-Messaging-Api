@@ -16,6 +16,7 @@ import { createFirebaseFcmSender } from './modules/notifications/firebase-fcm.ts
 import { runPushNotificationWorker } from './modules/notifications/push-notification-worker.ts';
 import { createAgentConfigurationStore, defaultAgentKnowledge, defaultAgentOperationalRules, defaultAgentToolSettings } from './modules/agent/agent-configuration.ts';
 import { defaultAgentMenu, defaultAgentMenuCategories } from './modules/agent/agent-menu.ts';
+import { defaultAgentCustomTools } from './modules/agent/agent-tools.ts';
 
 const {
   DATABASE_URL: databaseUrl,
@@ -75,6 +76,7 @@ const agentConfiguration = createAgentConfigurationStore(db, async () => ({
   menuItems: defaultAgentMenu,
   menuCategories: defaultAgentMenuCategories,
   tools: defaultAgentToolSettings,
+  customTools: defaultAgentCustomTools,
 }));
 const pushDevices = createPushDeviceDirectory(db);
 const redis = redisUrl ? createRedisWorkerSignal(redisUrl) : undefined;
@@ -82,14 +84,16 @@ const paymentDetails = [
   paymentAccount1Name && paymentAccount1Number && paymentAccount1Holder && `${paymentAccount1Name}: cuenta ${paymentAccount1Number}; titular: ${paymentAccount1Holder}.`,
   paymentAccount2Name && paymentAccount2Number && paymentAccount2Holder && `${paymentAccount2Name}: cuenta ${paymentAccount2Number}; titular: ${paymentAccount2Holder}.`,
 ].filter((detail): detail is string => Boolean(detail)).join('\n');
-const sendAgentReply = metaAccessToken
-  ? createAgentReplySender(createAgentReplyRepository(db), createWhatsAppTextSender(metaAccessToken))
+const sendCloudText = metaAccessToken ? createWhatsAppTextSender(metaAccessToken) : undefined;
+const sendCloudImage = metaAccessToken ? createWhatsAppImageSender(metaAccessToken) : undefined;
+const sendAgentReply = sendCloudText
+  ? createAgentReplySender(createAgentReplyRepository(db), sendCloudText)
   : undefined;
 const markIncomingReadAndType = metaAccessToken
   ? createWhatsAppReadReceiptSender(metaAccessToken)
   : undefined;
-const sendCatalogImage = metaAccessToken
-  ? createCatalogImageSender(db, createWhatsAppImageSender(metaAccessToken), AGENT_MENU_IMAGE_URL)
+const sendCatalogImage = metaAccessToken && sendCloudImage
+  ? createCatalogImageSender(db, sendCloudImage, AGENT_MENU_IMAGE_URL)
   : undefined;
 const createOrder = createCustomerOrder(db);
 const agentControl = createConversationAgentControl(db);
@@ -130,7 +134,7 @@ try {
     agentTask = runAgentWorker({
       queue: createAgentQueue(db, new Date(), agentTestMode === 'true' ? normalizedTestPhoneNumber : undefined),
       agent: createOpenAIAgent({
-        apiKey: openAiApiKey!, db, model: agentModel, paymentDetails, sendCatalogImage, configuration: agentConfiguration,
+        apiKey: openAiApiKey!, db, model: agentModel, paymentDetails, sendCatalogImage, sendCustomMessage: sendCloudText, sendCustomImage: sendCloudImage, configuration: agentConfiguration,
         onThinking: markIncomingReadAndType && (async (message) => {
           const marked = await markIncomingReadAndType(message.phoneNumberId, message.id, true);
           if (!marked) {

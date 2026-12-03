@@ -134,6 +134,7 @@ model AgentToolExecution {
   state         AgentToolExecutionState
   providerWamid String?                   @db.VarChar(512)
   providerCode  Int?
+  result        Json?
   outgoingRowId BigInt?                   @unique
   outgoing      WhatsAppMessage?          @relation(fields: [outgoingRowId], references: [rowId], onDelete: SetNull)
   createdAt     DateTime                  @default(now())
@@ -277,6 +278,7 @@ model AgentConfiguration {
   menuCategories Json?
   openAiApiKeyEncrypted String?              @db.Text
   tools        Json
+  customTools  Json?
   updatedBy    String?                     @db.VarChar(254)
   updatedAt    DateTime                    @updatedAt
   revisions    AgentConfigurationRevision[]
@@ -295,6 +297,7 @@ model AgentConfigurationRevision {
   menuItems    Json?
   menuCategories Json?
   tools        Json
+  customTools  Json?
   updatedBy    String?            @db.VarChar(254)
   createdAt    DateTime           @default(now())
 

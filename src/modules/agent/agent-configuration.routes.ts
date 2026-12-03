@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import type { createStaffAuthService } from '../auth/staff-auth.ts';
 import type { AgentConfigurationStore } from './agent-configuration.ts';
+import { agentCustomToolsSchema, type AgentCustomTool } from './agent-tools.ts';
 
 interface ConfigurationRoutesOptions {
   auth: ReturnType<typeof createStaffAuthService>;
@@ -29,11 +30,12 @@ interface ConfigurationBody {
     create_customer_order: boolean;
     request_human_handoff: true;
   };
+  customTools: AgentCustomTool[];
 }
 
 const bodySchema = {
   type: 'object',
-  required: ['expectedVersion', 'model', 'instructions', 'operationalRules', 'knowledge', 'menuImageUrl', 'menuItems', 'menuCategories', 'tools'],
+  required: ['expectedVersion', 'model', 'instructions', 'operationalRules', 'knowledge', 'menuImageUrl', 'menuItems', 'menuCategories', 'tools', 'customTools'],
   properties: {
     expectedVersion: { type: 'integer', minimum: 1 },
     model: { type: 'string', minLength: 1, maxLength: 100 },
@@ -76,6 +78,7 @@ const bodySchema = {
       },
       additionalProperties: false,
     },
+    customTools: agentCustomToolsSchema,
   },
   additionalProperties: false,
 };

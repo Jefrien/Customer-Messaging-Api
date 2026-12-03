@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.ts';
 import { decryptSecret, encryptSecret } from './encrypted-secret.ts';
 import { menuCategoriesFromJson, menuFromJson, validateAgentMenu, validateAgentMenuCategories, type AgentMenuProduct } from './agent-menu.ts';
+import { customToolsFromJson, validateAgentCustomTools, type AgentCustomTool } from './agent-tools.ts';
 
 const configurationId = 'primary';
 const maximumInstructionsCharacters = 20_000;
@@ -33,6 +34,7 @@ export interface AgentConfigurationData {
   menuItems: AgentMenuProduct[];
   menuCategories: string[];
   tools: AgentToolSettings;
+  customTools: AgentCustomTool[];
 }
 
 export interface AgentConfiguration extends AgentConfigurationData {
@@ -83,6 +85,7 @@ function snapshot(row: {
   menuItems: Prisma.JsonValue | null;
   menuCategories: Prisma.JsonValue | null;
   tools: Prisma.JsonValue;
+  customTools: Prisma.JsonValue | null;
   updatedBy: string | null;
   updatedAt: Date;
 }): AgentConfiguration {
@@ -97,6 +100,7 @@ function snapshot(row: {
     menuItems,
     menuCategories: menuCategoriesFromJson(row.menuCategories, menuItems),
     tools: toolsFromJson(row.tools),
+    customTools: customToolsFromJson(row.customTools),
     updatedBy: row.updatedBy,
     updatedAt: row.updatedAt,
   };
@@ -126,6 +130,7 @@ function validateConfiguration(value: AgentConfigurationData): AgentConfiguratio
     const products = validateAgentMenu(value.menuItems);
     const categories = validateAgentMenuCategories(value.menuCategories, products);
     validateAgentMenu(products, categories);
+    validateAgentCustomTools(value.customTools);
   } catch (error) {
     throw new AgentConfigurationValidationError(error instanceof Error ? error.message : 'El menú no es válido');
   }
@@ -156,6 +161,7 @@ export function createAgentConfigurationStore(
             menuItems: initial.menuItems as unknown as Prisma.InputJsonValue,
             menuCategories: initial.menuCategories as unknown as Prisma.InputJsonValue,
             tools: initial.tools as unknown as Prisma.InputJsonObject,
+            customTools: initial.customTools as unknown as Prisma.InputJsonValue,
           },
         });
         await tx.agentConfigurationRevision.create({
@@ -170,6 +176,7 @@ export function createAgentConfigurationStore(
             menuItems: initial.menuItems as unknown as Prisma.InputJsonValue,
             menuCategories: initial.menuCategories as unknown as Prisma.InputJsonValue,
             tools: initial.tools as unknown as Prisma.InputJsonObject,
+            customTools: initial.customTools as unknown as Prisma.InputJsonValue,
             updatedBy: created.updatedBy,
           },
         });
@@ -193,6 +200,7 @@ export function createAgentConfigurationStore(
           menuItems: data.menuItems as unknown as Prisma.InputJsonValue,
           menuCategories: data.menuCategories as unknown as Prisma.InputJsonValue,
           tools: data.tools as unknown as Prisma.InputJsonObject,
+          customTools: data.customTools as unknown as Prisma.InputJsonValue,
           version: nextVersion,
           updatedBy,
         },
@@ -212,6 +220,7 @@ export function createAgentConfigurationStore(
           menuItems: published.menuItems as Prisma.InputJsonValue,
           menuCategories: published.menuCategories as Prisma.InputJsonValue,
           tools: published.tools as Prisma.InputJsonObject,
+          customTools: published.customTools as Prisma.InputJsonValue,
           updatedBy,
         },
       });
@@ -236,6 +245,7 @@ export function createAgentConfigurationStore(
           menuItems: menuFromJson(revision.menuItems) as unknown as Prisma.InputJsonValue,
           menuCategories: menuCategoriesFromJson(revision.menuCategories, menuFromJson(revision.menuItems)) as unknown as Prisma.InputJsonValue,
           tools: revision.tools as Prisma.InputJsonObject,
+          customTools: customToolsFromJson(revision.customTools) as unknown as Prisma.InputJsonValue,
           version: expectedVersion + 1,
           updatedBy,
         },
@@ -255,6 +265,7 @@ export function createAgentConfigurationStore(
           menuItems: restored.menuItems as Prisma.InputJsonValue,
           menuCategories: restored.menuCategories as Prisma.InputJsonValue,
           tools: restored.tools as Prisma.InputJsonObject,
+          customTools: restored.customTools as Prisma.InputJsonValue,
           updatedBy,
         },
       });
