@@ -565,7 +565,7 @@ export function App() {
     event.preventDefault();
     const content = adminMessageDraft.trim();
     if (!content || adminAssistantBusy) return;
-    const nextMessages = [...adminMessages, { role: 'user' as const, content }].slice(-20);
+    const nextMessages = [...adminMessages, { role: 'user' as const, content }];
     const generation = adminChatGeneration.current;
     setAdminMessages(nextMessages);
     setAdminMessageDraft('');
@@ -574,7 +574,13 @@ export function App() {
     try {
       const result = await api.agentAssistant(nextMessages, adminConversationContextId);
       if (generation !== adminChatGeneration.current) return;
-      setAdminMessages([...nextMessages, { role: 'assistant', content: result.reply }]);
+      const compactedMessages = result.summary
+        ? [
+            { role: 'assistant' as const, content: `Resumen del contexto anterior:\n\n${result.summary}` },
+            ...nextMessages.slice(-12),
+          ]
+        : nextMessages;
+      setAdminMessages([...compactedMessages, { role: 'assistant', content: result.reply }]);
       setAdminProposal(result.configuration);
     } catch (reason) {
       if (generation !== adminChatGeneration.current) return;

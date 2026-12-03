@@ -163,7 +163,7 @@ export const api = {
     method: 'PUT', body: JSON.stringify({ apiKey }),
   }),
   clearOpenAiKey: () => request<{ configured: boolean; savedInDashboard: boolean }>('/admin/agent/openai-key', { method: 'DELETE' }),
-  agentAssistant: (messages: AdminAssistantMessage[], conversationId: string | null = null) => request<{ reply: string; configuration: AgentConfigurationInput | null }>('/admin/agent/assistant', {
+  agentAssistant: (messages: AdminAssistantMessage[], conversationId: string | null = null) => request<{ reply: string; configuration: AgentConfigurationInput | null; summary?: string | null }>('/admin/agent/assistant', {
     method: 'POST', body: JSON.stringify({ messages, conversationId }),
   }),
 };
