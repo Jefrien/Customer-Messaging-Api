@@ -120,7 +120,9 @@ El agente tiene una herramienta para enviar la imagen oficial del menú cuando l
 
 El envío usa un mensaje `image` con un enlace HTTPS público. Meta confirma la aceptación con un WAMID; los webhooks de estado confirman después la entrega. [Referencia de mensajes de imagen](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/image-messages).
 
-Las otras capacidades del documento —consulta de inventario, agenda y promociones, creación de pedidos, verificación de pagos, puntos y transferencia automática— aún no tienen herramientas conectadas. El agente debe pedir confirmación de un operador para esas acciones.
+El agente ya puede guardar pedidos aceptados en MySQL con una referencia y precios calculados por el servidor. Los pedidos de más de Q300 quedan pendientes de anticipo y no se anuncian como agendados. Para pasteles que se solicitan dentro de cuatro horas, productos fuera del catálogo y casos que requieren revisión, el agente registra el contexto, avisa al cliente y pausa el hilo hasta que un operador lo reactive.
+
+La migración `20261203030000_customer_orders` crea las tablas de pedidos, sus productos y las solicitudes de atención humana. El workflow de deploy aplica las migraciones antes de reiniciar los procesos. El catálogo de precios implementado está limitado a los tamaños y extras explícitos de `negocio.md`; promociones, inventario, agenda y verificación de pagos todavía no tienen integración.
 
 Las reglas generales están en el código y la información comercial editable está en Markdown. No agregues credenciales ni datos privados de clientes al documento. El agente debe preguntar o derivar a un operador cuando falte información; los controles de pausa y reserva evitan enviar respuestas automáticas después de que el operador tomó el hilo. Los reintentos usan espera exponencial y un trabajo fallido queda registrado en MySQL tras agotar sus intentos.
 

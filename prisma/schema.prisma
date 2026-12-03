@@ -76,6 +76,7 @@ model AgentThread {
   threadKey String    @id @db.Char(64)
   pausedAt  DateTime?
   resumedAt DateTime?
+  handoffs  AgentHandoffRequest[]
 }
 
 model AgentJob {
@@ -137,4 +138,81 @@ model AgentReply {
   providerCode  Int?
   createdAt     DateTime         @default(now())
   updatedAt     DateTime         @updatedAt
+}
+
+enum CustomerOrderStatus {
+  PLACED
+  PENDING_PAYMENT
+  NEEDS_HUMAN
+  CANCELLED
+}
+
+enum CustomerOrderPaymentStatus {
+  NOT_REQUIRED
+  OPTIONAL
+  PENDING
+  VERIFIED
+}
+
+enum AgentHandoffReason {
+  URGENT_ORDER
+  UNSUPPORTED_PRODUCT
+  OPERATOR_REQUESTED
+  BUSINESS_REVIEW
+}
+
+model AgentHandoffRequest {
+  id            BigInt             @id @default(autoincrement())
+  sourceWamid   String             @unique @db.VarChar(512)
+  threadKey     String             @db.Char(64)
+  thread        AgentThread        @relation(fields: [threadKey], references: [threadKey], onDelete: Cascade)
+  accountId     String             @db.VarChar(64)
+  phoneNumberId String             @db.VarChar(64)
+  peerPhone     String?            @db.VarChar(32)
+  peerUserId    String?            @db.VarChar(128)
+  reason        AgentHandoffReason
+  details       Json
+  createdAt     DateTime           @default(now())
+  resolvedAt    DateTime?
+
+  @@index([threadKey, resolvedAt, createdAt], map: "agent_handoff_thread")
+}
+
+model CustomerOrder {
+  id              BigInt                     @id @default(autoincrement())
+  reference       String                     @unique @db.VarChar(24)
+  sourceWamid     String                     @unique @db.VarChar(512)
+  accountId       String                     @db.VarChar(64)
+  phoneNumberId   String                     @db.VarChar(64)
+  threadKey       String                     @db.Char(64)
+  peerPhone       String?                    @db.VarChar(32)
+  peerUserId      String?                    @db.VarChar(128)
+  customerName    String                     @db.VarChar(160)
+  status          CustomerOrderStatus
+  paymentStatus   CustomerOrderPaymentStatus
+  requestedAt     DateTime
+  fulfillment     String                     @db.VarChar(16)
+  deliveryAddress String?                    @db.Text
+  subtotal        Int
+  total           Int
+  customerNotes   String?                    @db.Text
+  createdAt       DateTime                   @default(now())
+  items           CustomerOrderItem[]
+
+  @@index([threadKey, createdAt], map: "customer_order_thread")
+  @@index([status, requestedAt], map: "customer_order_status_date")
+}
+
+model CustomerOrderItem {
+  id         BigInt        @id @default(autoincrement())
+  orderId    BigInt
+  order      CustomerOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productCode String       @db.VarChar(64)
+  name       String        @db.VarChar(160)
+  quantity   Int
+  unitPrice  Int
+  lineTotal  Int
+  options    Json
+
+  @@index([orderId], map: "customer_order_item_order")
 }

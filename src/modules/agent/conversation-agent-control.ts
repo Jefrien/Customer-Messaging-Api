@@ -70,5 +70,16 @@ export function createConversationAgentControl(db: PrismaClient) {
         });
       }, { isolationLevel: 'ReadCommitted' });
     },
+
+    pause(identity: ConversationIdentity): Promise<ConversationAgentControl> {
+      return db.$transaction(async (tx) => {
+        const threadKey = await lockConversation(tx, identity);
+        return tx.agentThread.update({
+          where: { threadKey },
+          data: { pausedAt: new Date() },
+          select: controlFields,
+        });
+      }, { isolationLevel: 'ReadCommitted' });
+    },
   };
 }

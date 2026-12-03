@@ -8,6 +8,9 @@ import { createAgentReplySender } from './modules/agent/send-agent-reply.ts';
 import { createWhatsAppImageSender, createWhatsAppReadReceiptSender, createWhatsAppTextSender } from './modules/whatsapp/cloud-api.ts';
 import { createAgentQueue } from './modules/agent/prisma-agent-queue.ts';
 import { createCatalogImageSender } from './modules/agent/send-catalog-image.ts';
+import { createCustomerOrder } from './modules/agent/create-customer-order.ts';
+import { createConversationAgentControl } from './modules/agent/conversation-agent-control.ts';
+import { resolveConversationIdentity } from './modules/conversations/conversation-scope.ts';
 
 const {
   DATABASE_URL: databaseUrl,
@@ -67,6 +70,8 @@ const markIncomingReadAndType = metaAccessToken
 const sendCatalogImage = metaAccessToken
   ? createCatalogImageSender(db, createWhatsAppImageSender(metaAccessToken), AGENT_MENU_IMAGE_URL)
   : undefined;
+const createOrder = createCustomerOrder(db);
+const agentControl = createConversationAgentControl(db);
 const shutdown = new AbortController();
 process.once('SIGINT', () => shutdown.abort());
 process.once('SIGTERM', () => shutdown.abort());
@@ -91,6 +96,7 @@ try {
             });
           }
         }),
+        createOrder,
       }),
       concurrency,
       signal: shutdown.signal,
@@ -104,6 +110,11 @@ try {
           console.info('Agent reply outcome', context);
         }
       }),
+      pauseThread: async (job) => {
+        const identity = resolveConversationIdentity(job.message);
+        if (!identity) throw new Error('Cannot hand off a conversation without a valid identity');
+        await agentControl.pause(identity);
+      },
       logSkipped(id, reason) {
         console.info('Agent job skipped', { jobId: String(id), reason });
       },

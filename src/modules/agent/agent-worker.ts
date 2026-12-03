@@ -11,6 +11,7 @@ interface AgentWorkerOptions {
   waitForWork?: (signal: AbortSignal) => Promise<void>;
   logError: (context: AgentWorkerErrorContext, error?: unknown) => void;
   reply?: (job: ClaimedAgentJob, text: string, signal: AbortSignal) => Promise<void>;
+  pauseThread?: (job: ClaimedAgentJob) => Promise<void>;
   logCompleted?: (job: ClaimedAgentJob) => void;
   logSkipped?: (id: bigint, reason: 'operator-control' | 'before-agent-start' | 'test-mode-phone-mismatch') => void;
 }
@@ -48,8 +49,21 @@ export async function runAgentWorker(options: AgentWorkerOptions) {
     let succeeded = false;
     let processingError: unknown;
     try {
-      const text = await agent.onIncomingMessage(job.message, controller.signal, job);
-      if (text !== undefined) {
+      const result = await agent.onIncomingMessage(job.message, controller.signal, job);
+      const text = typeof result === 'string' ? result : result?.text;
+      const pauseThreadAfterReply = typeof result === 'object' && result !== null && result.pauseThreadAfterReply === true;
+      if (pauseThreadAfterReply) {
+        if (!options.pauseThread) throw new Error('Agent requested human handoff but thread pausing is not configured');
+        try {
+          if (text !== undefined) {
+            if (!reply) throw new Error('Agent reply sending is not configured');
+            await reply(job, text, controller.signal);
+          }
+        } finally {
+          await options.pauseThread(job);
+        }
+        console.info('Agent conversation handed off', { jobId: String(job.id), wamid: job.message.id });
+      } else if (text !== undefined) {
         if (!reply) {
           throw new Error('Agent reply sending is not configured');
         }
