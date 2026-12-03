@@ -91,6 +91,8 @@ Si la API devuelve `status: "unknown"`, comprueba el resultado antes de volver a
 
 ## Confirmación de lectura y escritura
 
+Cuando el agente va a responder un mensaje de texto compatible, el worker marca el mensaje entrante como leído y envía el indicador «escribiendo…» antes de consultar OpenAI. Si Meta no confirma esa solicitud, el worker lo registra en el log y continúa con la respuesta. WhatsApp oculta el indicador al recibir el mensaje de respuesta o al vencer su tiempo de visualización.
+
 Usa `POST /conversations/:id/read` con el mismo token Bearer. Envía el WAMID de un mensaje entrante del hilo. Agrega `"typing": true` cuando empieces a redactar para que WhatsApp muestre «escribiendo…» y confirme la lectura en la misma solicitud. Para enviar solo la confirmación de lectura, omite el campo. [Confirmaciones de lectura de Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/mark-message-as-read) · [Indicador de escritura de Meta](https://www.postman.com/meta/whatsapp-business-platform/request/lhf0duq/send-typing-indicator-and-read-receipt)
 
 ```sh

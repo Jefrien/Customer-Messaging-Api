@@ -5,7 +5,7 @@ import { runAgentWorker } from './modules/agent/agent-worker.ts';
 import { createOpenAIAgent } from './modules/agent/openai-agent.ts';
 import { createAgentReplyRepository } from './modules/agent/prisma-agent-replies.ts';
 import { createAgentReplySender } from './modules/agent/send-agent-reply.ts';
-import { createWhatsAppImageSender, createWhatsAppTextSender } from './modules/whatsapp/cloud-api.ts';
+import { createWhatsAppImageSender, createWhatsAppReadReceiptSender, createWhatsAppTextSender } from './modules/whatsapp/cloud-api.ts';
 import { createAgentQueue } from './modules/agent/prisma-agent-queue.ts';
 import { createCatalogImageSender } from './modules/agent/send-catalog-image.ts';
 
@@ -61,6 +61,9 @@ const paymentDetails = [
 const sendAgentReply = metaAccessToken
   ? createAgentReplySender(createAgentReplyRepository(db), createWhatsAppTextSender(metaAccessToken))
   : undefined;
+const markIncomingReadAndType = metaAccessToken
+  ? createWhatsAppReadReceiptSender(metaAccessToken)
+  : undefined;
 const sendCatalogImage = metaAccessToken
   ? createCatalogImageSender(db, createWhatsAppImageSender(metaAccessToken), AGENT_MENU_IMAGE_URL)
   : undefined;
@@ -77,7 +80,18 @@ try {
     console.info('Agent response scope', { testMode: agentTestMode === 'true', testPhoneConfigured: Boolean(testPhoneNumber) });
     await runAgentWorker({
       queue: createAgentQueue(db, ignoreMessagesBefore, testPhoneNumber),
-      agent: createOpenAIAgent({ apiKey: openAiApiKey!, db, model: agentModel, paymentDetails, sendCatalogImage }),
+      agent: createOpenAIAgent({
+        apiKey: openAiApiKey!, db, model: agentModel, paymentDetails, sendCatalogImage,
+        onThinking: markIncomingReadAndType && (async (message) => {
+          const marked = await markIncomingReadAndType(message.phoneNumberId, message.id, true);
+          if (!marked) {
+            console.warn('WhatsApp read receipt or typing indicator was not confirmed', {
+              wamid: message.id,
+              phoneNumberId: message.phoneNumberId,
+            });
+          }
+        }),
+      }),
       concurrency,
       signal: shutdown.signal,
       waitForWork: redis?.wait,

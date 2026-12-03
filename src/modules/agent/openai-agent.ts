@@ -28,6 +28,7 @@ interface OpenAIAgentOptions {
   knowledgePath?: string;
   paymentDetails?: string;
   sendCatalogImage?: ReturnType<typeof createCatalogImageSender>;
+  onThinking?: (message: IncomingMessage) => Promise<void>;
 }
 
 const catalogImageTool = {
@@ -91,7 +92,7 @@ function isExplicitMenuResend(text: string) {
   return /\b(otra vez|de nuevo|nuevamente|reenviar|reenvia|vuelve a enviar|vuelve a mandar|mandala otra vez|enviala de nuevo)\b/.test(normalized);
 }
 
-export function createOpenAIAgent({ apiKey, db, model = defaultModel, knowledgePath, paymentDetails, sendCatalogImage }: OpenAIAgentOptions): Agent {
+export function createOpenAIAgent({ apiKey, db, model = defaultModel, knowledgePath, paymentDetails, sendCatalogImage, onThinking }: OpenAIAgentOptions): Agent {
   const configuredKnowledgePath = knowledgePath ?? process.env.AGENT_KNOWLEDGE_PATH;
   const configuredPath = resolve(configuredKnowledgePath ?? 'negocio.md');
 
@@ -100,6 +101,9 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, knowledgeP
       const identity = resolveConversationIdentity(message);
       const currentText = textFromPayload(message.payload);
       if (!identity || !currentText) return;
+
+      // Mark the customer's message as read and show typing only when we can answer it.
+      await onThinking?.(message);
 
       const [knowledge, rows] = await Promise.all([
         loadKnowledge(configuredPath, configuredKnowledgePath === undefined),
