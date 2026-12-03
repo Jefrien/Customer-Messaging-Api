@@ -7,6 +7,7 @@ import type { HandleConversationEvent } from './conversation-event.ts';
 
 interface MessageQueueOptions {
   agentEnabled?: boolean;
+  agentMessageDebounceMs?: number;
   notificationsEnabled?: boolean;
   notify?: () => void;
 }
@@ -49,6 +50,14 @@ export function createMessageRepository(db: PrismaClient, queues?: MessageQueueO
                 },
                 select: { receivedAt: true },
               });
+              if (queueAgent) {
+                const debounceMicroseconds = Math.max(0, queues?.agentMessageDebounceMs ?? 10_000) * 1_000;
+                await tx.$executeRaw`
+                  UPDATE AgentJob
+                  SET availableAt = DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL ${debounceMicroseconds} MICROSECOND)
+                  WHERE threadKey = ${threadKey} AND finishedAt IS NULL AND leaseToken IS NULL
+                `;
+              }
               if (!incoming) {
                 await recordOperatorTakeover(tx, threadKey, sentAt, receivedAt);
               }

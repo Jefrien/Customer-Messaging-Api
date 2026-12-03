@@ -12,6 +12,8 @@ export interface ClaimedAgentJob {
   leaseToken: string;
   attempts: number;
   contextResetAfterRowId: bigint | null;
+  contextThroughRowId: bigint;
+  threadKey: string;
   message: IncomingMessage;
 }
 
@@ -80,6 +82,13 @@ export function createAgentQueue(db: PrismaClient, ignoreMessagesBefore?: Date, 
         return { kind: 'discarded', id: next.messageRowId, attempts: next.attempts, reason: 'attempts-exhausted' };
       }
 
+      const [batch] = await tx.$queryRaw<{ contextThroughRowId: bigint }[]>`
+        SELECT COALESCE(MAX(messageRowId), ${next.messageRowId}) AS contextThroughRowId
+        FROM AgentJob
+        WHERE threadKey = ${next.threadKey} AND finishedAt IS NULL AND leaseToken IS NULL
+          AND availableAt <= CURRENT_TIMESTAMP(3)
+      `;
+
       const leaseToken = randomUUID();
       const job = await tx.agentJob.update({
         where,
@@ -105,6 +114,8 @@ export function createAgentQueue(db: PrismaClient, ignoreMessagesBefore?: Date, 
         leaseToken,
         attempts: job.attempts,
         contextResetAfterRowId: control?.contextResetAfterRowId ?? null,
+        contextThroughRowId: batch.contextThroughRowId,
+        threadKey: next.threadKey,
         message: {
           accountId, phoneNumberId, id: wamid, type, peerPhone, peerUserId, peerParentUserId,
           timestamp: sentAt, payload, origin: 'CUSTOMER',
@@ -126,19 +137,30 @@ export function createAgentQueue(db: PrismaClient, ignoreMessagesBefore?: Date, 
       const exhausted = !succeeded && job.attempts >= maxAttempts;
       const completed = succeeded || exhausted;
       const retryDelayMicroseconds = 2 ** (job.attempts - 1) * 1_000_000;
-      const updated = await db.$executeRaw`
-        UPDATE AgentJob
-        SET leaseToken = NULL,
-            finishedAt = IF(${completed}, CURRENT_TIMESTAMP(3), NULL),
-            failedAt = IF(${exhausted}, CURRENT_TIMESTAMP(3), NULL),
-            availableAt = IF(
-              ${completed},
-              CURRENT_TIMESTAMP(3),
-              DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL ${retryDelayMicroseconds} MICROSECOND)
-            )
-        WHERE messageRowId = ${job.id} AND leaseToken = ${job.leaseToken}
-          AND availableAt > CURRENT_TIMESTAMP(3) AND finishedAt IS NULL
-      `;
+      const updated = await db.$transaction(async (tx) => {
+        const count = await tx.$executeRaw`
+          UPDATE AgentJob
+          SET leaseToken = NULL,
+              finishedAt = IF(${completed}, CURRENT_TIMESTAMP(3), NULL),
+              failedAt = IF(${exhausted}, CURRENT_TIMESTAMP(3), NULL),
+              availableAt = IF(
+                ${completed},
+                CURRENT_TIMESTAMP(3),
+                DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL ${retryDelayMicroseconds} MICROSECOND)
+              )
+          WHERE messageRowId = ${job.id} AND leaseToken = ${job.leaseToken}
+            AND availableAt > CURRENT_TIMESTAMP(3) AND finishedAt IS NULL
+        `;
+        if (count === 1 && succeeded && job.contextThroughRowId > job.id) {
+          await tx.$executeRaw`
+            UPDATE AgentJob
+            SET finishedAt = CURRENT_TIMESTAMP(3), leaseToken = NULL
+            WHERE threadKey = ${job.threadKey} AND messageRowId > ${job.id}
+              AND messageRowId <= ${job.contextThroughRowId} AND finishedAt IS NULL AND leaseToken IS NULL
+          `;
+        }
+        return count;
+      }, { isolationLevel: 'ReadCommitted' });
       if (updated === 0) {
         return 'lease-lost';
       }

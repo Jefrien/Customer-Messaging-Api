@@ -181,7 +181,7 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDet
         ...(contextResetAfterRowId === null
           ? {}
           : { gt: contextResetAfterRowId }),
-        ...(job === undefined ? {} : { lte: job.id }),
+        ...(job === undefined ? {} : { lte: job.contextThroughRowId }),
       };
 
       const knowledge = settings?.knowledge ?? defaultAgentKnowledge;

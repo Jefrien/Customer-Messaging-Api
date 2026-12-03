@@ -24,6 +24,7 @@ const {
   WHATSAPP_MEDIA_DIR: whatsappMediaDirectory,
   REDIS_URL: redisUrl,
   AGENT_QUEUE_ENABLED: agentQueueEnabled,
+  AGENT_MESSAGE_DEBOUNCE_MS: agentMessageDebounceMsRaw = '10000',
   PUSH_NOTIFICATIONS_ENABLED: pushNotificationsEnabled = 'false',
   AGENT_MODEL: agentModel = 'gpt-6-luna',
   AGENT_MENU_IMAGE_URL: agentMenuImageUrl = 'https://dulcetentaciongt.com/wp-content/uploads/2026/08/Menus-Nuevos.png',
@@ -47,6 +48,10 @@ if (!databaseUrl) {
 if (pushNotificationsEnabled !== 'true' && pushNotificationsEnabled !== 'false') {
   throw new Error('PUSH_NOTIFICATIONS_ENABLED must be true or false');
 }
+const agentMessageDebounceMs = Number(agentMessageDebounceMsRaw);
+if (!Number.isInteger(agentMessageDebounceMs) || agentMessageDebounceMs < 0 || agentMessageDebounceMs > 60_000) {
+  throw new Error('AGENT_MESSAGE_DEBOUNCE_MS must be an integer from 0 to 60000');
+}
 
 const db = createPrismaClient(databaseUrl);
 const reader = createConversationReader(db);
@@ -67,6 +72,7 @@ const agentConfiguration = createAgentConfigurationStore(db, async () => ({
 const pushDevices = createPushDeviceDirectory(db);
 const messageQueues = {
   agentEnabled: agentQueueEnabled === 'true',
+  agentMessageDebounceMs,
   notificationsEnabled: pushNotificationsEnabled === 'true',
   notify: redisUrl ? createRedisWorkerSignal(redisUrl).notify : undefined,
 };
