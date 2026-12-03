@@ -9,18 +9,19 @@ function postMessage(
   accessToken: string,
   phoneNumberId: string,
   payload: Record<string, unknown>,
+  signal?: AbortSignal,
 ) {
   return request(`https://graph.facebook.com/v27.0/${phoneNumberId}/messages`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ messaging_product: 'whatsapp', ...payload }),
     redirect: 'error',
-    signal: AbortSignal.timeout(10_000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
   });
 }
 
 export function createWhatsAppTextSender(accessToken: string, request: typeof fetch = fetch): SendText {
-  return async ({ phoneNumberId, peer }, text) => {
+  return async ({ phoneNumberId, peer }, text, signal) => {
     if (!/^\d+$/.test(phoneNumberId)) {
       return { kind: 'rejected' };
     }
@@ -32,7 +33,7 @@ export function createWhatsAppTextSender(accessToken: string, request: typeof fe
         ...recipient,
         type: 'text',
         text: { body: text },
-      });
+      }, signal);
 
       const body: unknown = await response.json().catch(() => undefined);
       if (!response.ok) {

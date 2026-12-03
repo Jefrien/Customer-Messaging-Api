@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Agent } from './agent.ts';
 import { agentJobLeaseMs } from './prisma-agent-queue.ts';
-import type { AgentQueue } from './prisma-agent-queue.ts';
+import type { AgentQueue, ClaimedAgentJob } from './prisma-agent-queue.ts';
 
 interface AgentWorkerOptions {
   queue: AgentQueue;
@@ -9,15 +9,27 @@ interface AgentWorkerOptions {
   concurrency: number;
   signal: AbortSignal;
   waitForWork?: (signal: AbortSignal) => Promise<void>;
-  logError: (error: unknown) => void;
+  logError: (context: AgentWorkerErrorContext, error?: unknown) => void;
+  reply?: (job: ClaimedAgentJob, text: string, signal: AbortSignal) => Promise<void>;
+  logCompleted?: (job: ClaimedAgentJob) => void;
+  logSkipped?: (id: bigint) => void;
+}
+
+interface AgentWorkerErrorContext {
+  phase: 'claim' | 'redis-wakeup' | 'renew' | 'process' | 'finalize';
+  jobId?: string;
+  attempt?: number;
+  outcome?: 'retry' | 'failed' | 'lease-lost';
+  reason?: 'attempts-exhausted' | 'invalid-payload';
 }
 
 export async function runAgentWorker(options: AgentWorkerOptions) {
-  const { queue, agent, concurrency, signal, waitForWork, logError } = options;
+  const { queue, agent, concurrency, signal, waitForWork, logError, logCompleted, logSkipped, reply } = options;
   const active = new Set<Promise<void>>();
   let redisRetryAt = 0;
 
-  async function processJob(job: NonNullable<Awaited<ReturnType<AgentQueue['claim']>>>) {
+  async function processJob(job: ClaimedAgentJob) {
+    const context = { jobId: String(job.id), attempt: job.attempts };
     const controller = new AbortController();
     const renew = async () => {
       while (!controller.signal.aborted) {
@@ -30,21 +42,31 @@ export async function runAgentWorker(options: AgentWorkerOptions) {
     const lease = renew().catch((error: unknown) => {
       if (!controller.signal.aborted) {
         controller.abort(error);
-        logError(error);
+        logError({ phase: 'renew', ...context }, error);
       }
     });
     let succeeded = false;
+    let processingError: unknown;
     try {
-      await agent.onIncomingMessage(job.message, controller.signal);
+      const text = await agent.onIncomingMessage(job.message, controller.signal);
+      if (text !== undefined) {
+        if (!reply) {
+          throw new Error('Agent reply sending is not configured');
+        }
+        await reply(job, text, controller.signal);
+      }
       succeeded = true;
     } catch (error) {
-      logError(error);
+      processingError = error;
     } finally {
       controller.abort();
       await lease;
     }
-    if (!await queue.finish(job, succeeded)) {
-      logError(new Error(`Could not finalize agent job ${job.id}; lease no longer owned`));
+    const outcome = await queue.finish(job, succeeded);
+    if (outcome === 'completed') {
+      logCompleted?.(job);
+    } else {
+      logError({ phase: outcome === 'lease-lost' ? 'finalize' : 'process', ...context, outcome }, processingError);
     }
   }
 
@@ -52,8 +74,20 @@ export async function runAgentWorker(options: AgentWorkerOptions) {
     while (!signal.aborted) {
       try {
         const job = active.size < concurrency ? await queue.claim() : undefined;
+        if (job?.kind === 'skipped') {
+          logSkipped?.(job.id);
+          continue;
+        }
+
+        if (job?.kind === 'discarded') {
+          logError({ phase: 'claim', jobId: String(job.id), attempt: job.attempts, outcome: 'failed', reason: job.reason });
+          continue;
+        }
+
         if (job) {
-          const task = processJob(job).catch(logError).finally(() => active.delete(task));
+          const task = processJob(job)
+            .catch((error: unknown) => logError({ phase: 'finalize', jobId: String(job.id), attempt: job.attempts }, error))
+            .finally(() => active.delete(task));
           active.add(task);
           continue;
         }
@@ -72,11 +106,11 @@ export async function runAgentWorker(options: AgentWorkerOptions) {
               break;
             }
             redisRetryAt = Date.now() + 30_000;
-            logError(error);
+            logError({ phase: 'redis-wakeup' }, error);
           }
         }
       } catch (error) {
-        logError(error);
+        logError({ phase: 'claim' }, error);
       }
 
       await delay(1_000, undefined, { signal }).catch((error: unknown) => {

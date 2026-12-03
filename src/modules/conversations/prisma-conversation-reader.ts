@@ -1,6 +1,7 @@
 import { Prisma } from '../../generated/prisma/client.ts';
 import type { PrismaClient } from '../../generated/prisma/client.ts';
-import type { ConversationIdentity, ConversationMessageWithStatus, ConversationReader } from './conversation-reader.ts';
+import { conversationFilter, resolveConversationIdentity } from './conversation-scope.ts';
+import type { ConversationMessageWithStatus, ConversationReader } from './conversation-reader.ts';
 
 const messageFields = {
   rowId: true,
@@ -11,14 +12,6 @@ const messageFields = {
   receivedAt: true,
   payload: true,
 } satisfies Prisma.WhatsAppMessageSelect;
-
-function conversationFilter({ accountId, phoneNumberId, peer }: ConversationIdentity) {
-  return {
-    accountId,
-    phoneNumberId,
-    ...(peer.kind === 'bsuid' ? { peerUserId: peer.value } : { peerUserId: null, peerPhone: peer.value }),
-  };
-}
 
 export function createConversationReader(db: PrismaClient): ConversationReader {
   return {
@@ -45,10 +38,8 @@ export function createConversationReader(db: PrismaClient): ConversationReader {
       });
 
       return rows.flatMap(({ accountId, phoneNumberId, peerUserId, peerPhone, ...latestMessage }) => {
-        const peer = peerUserId !== null
-          ? { kind: 'bsuid' as const, value: peerUserId }
-          : peerPhone !== null ? { kind: 'phone' as const, value: peerPhone } : undefined;
-        return peer ? [{ identity: { accountId, phoneNumberId, peer }, peerPhone, peerUserId, latestMessage }] : [];
+        const identity = resolveConversationIdentity({ accountId, phoneNumberId, peerUserId, peerPhone });
+        return identity ? [{ identity, peerPhone, peerUserId, latestMessage }] : [];
       });
     },
 

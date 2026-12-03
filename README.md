@@ -47,16 +47,16 @@ En GitHub, crea estos cuatro secretos en **Settings → Secrets and variables �
 | `SSH_PASSWORD` | Contraseña SSH del usuario |
 | `SSH_PATH` | Directorio absoluto del sitio, por ejemplo `/home/usuario/htdocs/api.example.com` |
 
-Cada push a `main` inicia el deploy. También puedes ejecutarlo desde **Actions → Deploy dist to CloudPanel → Run workflow**. El workflow compila con Node.js 24, incluye el manifiesto y las dependencias de producción dentro de `dist/`, y sincroniza esa carpeta a `SSH_PATH/dist/` vía SSH en el puerto 22. El usuario necesita permiso de escritura y el servidor debe tener `rsync`. Cada runner acepta la clave que presenta el servidor en su primera conexión.
+Cada push a `main` inicia el deploy. También puedes ejecutarlo desde **Actions → Deploy dist to CloudPanel → Run workflow**. El workflow compila con Node.js 24 y empaqueta las dependencias de producción, Prisma CLI y el historial de migraciones. Sube el paquete a un directorio temporal del sitio por SSH en el puerto 22. Ejecuta `prisma migrate deploy` con el `.env` del sitio y, si termina bien, publica el build en `SSH_PATH/dist/` y reinicia PM2. El usuario necesita permiso de escritura y el servidor debe tener `rsync`. Cada runner acepta la clave que presenta el servidor en su primera conexión.
 
-Para ejecutar la API, el servidor debe tener Node.js 24 o superior y el `.env` configurado en `SSH_PATH`. El workflow reinicia el proceso PM2 `customer-messaging-api` después de subir `dist/`. Para registrarlo por primera vez, ejecuta estos comandos desde el directorio del sitio con el mismo usuario SSH del deploy y con `dist/` disponible.
+Para ejecutar la API, el servidor debe tener Node.js 24 o superior y el `.env` configurado en `SSH_PATH`. El usuario de MySQL indicado en `DATABASE_URL` necesita permisos para aplicar las migraciones. Para registrarlo por primera vez, ejecuta estos comandos desde el directorio del sitio con el mismo usuario SSH del deploy y con `dist/` disponible.
 
 ```sh
 pm2 start dist/server.js --name customer-messaging-api --node-args="--env-file-if-exists=.env"
 pm2 save
 ```
 
-`pm2` debe estar en el `PATH` de las sesiones SSH no interactivas del usuario. Las migraciones se gestionan en el servidor.
+`pm2` debe estar en el `PATH` de las sesiones SSH no interactivas del usuario. Si falla una migración, el deploy termina antes de actualizar `dist/` o reiniciar PM2.
 
 ## Lectura de conversaciones
 
@@ -110,7 +110,7 @@ El proceso ejecuta una tarea de diagnóstico que registra el WAMID. Los reintent
 
 ### Primera instalación en CloudPanel
 
-1. Con los archivos de Prisma actualizados y el `.env` existente en el sitio, ejecuta `pnpm db:migrate` antes de activar la cola. La migración agrega las tablas `AgentThread` y `AgentJob`.
+1. Espera a que termine el deploy. El workflow aplica las migraciones que crean las tablas del worker.
 2. En el mismo `.env`, configura `REDIS_URL=redis://127.0.0.1:6379` y, si lo necesitas, ajusta `AGENT_WORKER_CONCURRENCY`. Redis despierta al worker mediante `redis-cli`; si Redis no está disponible, el worker consulta MySQL cada segundo.
 3. Después de subir el build, registra el worker desde la raíz del sitio con el usuario SSH del deploy.
 
@@ -123,3 +123,20 @@ pm2 save
 4. Una vez iniciado el worker, agrega `AGENT_QUEUE_ENABLED=true` al `.env` y ejecuta `pm2 restart customer-messaging-api`. Desde ese momento, la API encola los mensajes entrantes nuevos.
 
 Los próximos deploys reinician ambos procesos si el worker ya está registrado. Usa `pm2 logs customer-messaging-worker` para verificar la ejecución de trabajos nuevos.
+
+### Envíos del agente
+
+El workflow aplica `20261203003000_agent_reply_guard` al desplegar. El worker de diagnóstico sigue sin enviar respuestas.
+
+Antes de llamar a Meta, el worker verifica que aún posee el trabajo y busca respuestas humanas más recientes en el mismo hilo. La comprobación cubre los ecos de WhatsApp Business y los envíos del CRM. Si encuentra una respuesta, guarda `SUPPRESSED`. Si el operador responde después de la reserva, o su webhook aún no se ha guardado, la llamada a Meta ya puede estar en curso.
+
+`AgentReply` tiene una reserva por trabajo. Si el proceso pierde la conexión o se interrumpe después de reservar, un reintento del worker no vuelve a llamar a Meta. Revisa los estados `SENDING` y `UNKNOWN` para determinar qué pasó antes de reenviar manualmente. Cuando Meta acepta, se conserva su WAMID y el historial vincula el mensaje saliente con el trabajo del agente.
+
+### Control manual de una conversación
+
+Con `AGENT_QUEUE_ENABLED=true`, una respuesta manual guardada desde WhatsApp Business o desde el CRM pausa al agente únicamente en ese hilo. Durante la pausa, el historial sigue recibiendo mensajes y el CRM puede seguir enviando. El agente omite los trabajos pendientes de ese hilo. Volver a habilitarlo solo permite responder a mensajes recibidos después de reactivarlo.
+
+Usa el mismo token Bearer en ambas rutas:
+
+- `GET /conversations/:id/agent` consulta si el agente está `paused` o `enabled`, y devuelve `pausedAt` y `resumedAt`.
+- `POST /conversations/:id/agent` devuelve el control al agente. Envía la solicitud sin cuerpo.

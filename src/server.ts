@@ -1,3 +1,4 @@
+import { createConversationAgentControl } from './modules/agent/conversation-agent-control.ts';
 import { createConversationSender } from './modules/conversations/send-conversation-message.ts';
 import { createWhatsAppReadReceiptSender, createWhatsAppTextSender } from './modules/whatsapp/cloud-api.ts';
 import { createConversationReader } from './modules/conversations/prisma-conversation-reader.ts';
@@ -37,6 +38,7 @@ const agentQueue = agentQueueEnabled === 'true'
   ? { notify: redisUrl ? createRedisWorkerSignal(redisUrl).notify : undefined }
   : undefined;
 const save = createMessageRepository(db, agentQueue);
+const agentControl = agentQueue ? createConversationAgentControl(db) : undefined;
 const send = metaAccessToken
   ? createConversationSender(reader, createWhatsAppTextSender(metaAccessToken), save)
   : undefined;
@@ -45,7 +47,7 @@ const app = buildApp({
   verifyToken,
   appSecret,
   handleEvent: save,
-}, true, { reader, token: conversationsToken, send, markRead });
+}, true, { reader, token: conversationsToken, send, markRead, agentControl });
 
 app.addHook('onClose', async () => { await db.$disconnect(); });
 

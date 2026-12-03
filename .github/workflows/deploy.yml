@@ -35,13 +35,15 @@ jobs:
           test -f dist/server.js
           test -f dist/worker.js
 
-      - name: Package production dependencies
+      - name: Package runtime and database migrations
         run: |
           runtime_dir="$(mktemp -d "$RUNNER_TEMP/api-runtime.XXXXXX")"
           cp package.json pnpm-lock.yaml pnpm-workspace.yaml "$runtime_dir/"
           pnpm --dir "$runtime_dir" install --prod --frozen-lockfile
           mv "$runtime_dir/node_modules" dist/
-          cp package.json dist/
+          cp package.json prisma.config.ts dist/
+          cp -R prisma dist/
+          test -x dist/node_modules/.bin/prisma
           cd dist
           node --input-type=module -e "await import('./infrastructure/prisma.js'); await import('./app.js')"
 
@@ -50,7 +52,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y sshpass rsync
 
-      - name: Upload dist and restart PM2
+      - name: Upload release, migrate database and restart PM2
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
@@ -71,12 +73,30 @@ jobs:
             host="[$host]"
           fi
 
-          rsync --recursive --links --times --delay-updates --secluded-args --mkpath \
+          release=".cloudpanel-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          site_path="$(printf '%s' "${SSH_PATH%/}" | base64 -w0)"
+
+          rsync --archive --delay-updates --secluded-args --mkpath \
             -e 'sshpass -e ssh -p 22 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15' \
-            -- dist/ "$SSH_USER@$host:${SSH_PATH%/}/dist/"
+            -- dist/ "$SSH_USER@$host:${SSH_PATH%/}/$release/"
 
           sshpass -e ssh -p 22 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
-            -l "$SSH_USER" -- "$SSH_HOST" 'pm2 restart customer-messaging-api &&
-              if pm2 describe customer-messaging-worker >/dev/null 2>&1; then
-                pm2 restart customer-messaging-worker
-              fi'
+            -l "$SSH_USER" -- "$SSH_HOST" "bash -s -- '$site_path' '$release'" <<'REMOTE'
+          set -euo pipefail
+          site_path="$(printf '%s' "$1" | base64 -d)"
+          release="$2"
+          [[ "$release" =~ ^\.cloudpanel-release-[0-9]+-[0-9]+$ ]]
+          cd -- "$site_path"
+          test -d "$release"
+          trap 'rm -rf -- "$release"' EXIT
+
+          echo "Applying Prisma migrations"
+          "./$release/node_modules/.bin/prisma" migrate deploy --config "./$release/prisma.config.ts"
+
+          echo "Publishing build"
+          rsync --archive --delay-updates -- "$release/" dist/
+          pm2 restart customer-messaging-api
+          if pm2 describe customer-messaging-worker >/dev/null 2>&1; then
+            pm2 restart customer-messaging-worker
+          fi
+          REMOTE

@@ -1,0 +1,74 @@
+import type { Prisma, PrismaClient } from '../../generated/prisma/client.ts';
+import type { ConversationIdentity } from '../conversations/conversation-reader.ts';
+import { conversationFilter, conversationKey, lockConversation } from '../conversations/conversation-scope.ts';
+
+export interface ConversationAgentControl {
+  pausedAt: Date | null;
+  resumedAt: Date | null;
+}
+
+export function isAgentJobAllowed(control: ConversationAgentControl | null, receivedAt: Date): boolean {
+  return !control?.pausedAt && (!control?.resumedAt || receivedAt > control.resumedAt);
+}
+
+const controlFields = { pausedAt: true, resumedAt: true } satisfies Prisma.AgentThreadSelect;
+
+export function readAgentControl(db: Pick<PrismaClient, 'agentThread'>, threadKey: string) {
+  return db.agentThread.findUnique({ where: { threadKey }, select: controlFields });
+}
+
+export function recordOperatorTakeover(
+  tx: Prisma.TransactionClient,
+  threadKey: string,
+  operatorSentAt: Date | null,
+  receivedAt: Date,
+) {
+  // A delayed echo must not undo a resume that happened after the operator sent it.
+  return tx.agentThread.updateMany({
+    where: {
+      threadKey,
+      pausedAt: null,
+      OR: [{ resumedAt: null }, { resumedAt: { lt: operatorSentAt ?? receivedAt } }],
+    },
+    data: { pausedAt: receivedAt },
+  });
+}
+
+export function createConversationAgentControl(db: PrismaClient) {
+  return {
+    async get(identity: ConversationIdentity): Promise<ConversationAgentControl | undefined> {
+      const message = await db.whatsAppMessage.findFirst({
+        where: conversationFilter(identity),
+        select: { rowId: true },
+      });
+      if (!message) {
+        return;
+      }
+      return await readAgentControl(db, conversationKey(identity)) ?? { pausedAt: null, resumedAt: null };
+    },
+
+    resume(identity: ConversationIdentity): Promise<ConversationAgentControl | undefined> {
+      return db.$transaction(async (tx) => {
+        const message = await tx.whatsAppMessage.findFirst({
+          where: conversationFilter(identity),
+          select: { rowId: true },
+        });
+        if (!message) {
+          return;
+        }
+
+        const threadKey = await lockConversation(tx, identity);
+        const control = await readAgentControl(tx, threadKey);
+        if (!control?.pausedAt) {
+          return control ?? { pausedAt: null, resumedAt: null };
+        }
+
+        return tx.agentThread.update({
+          where: { threadKey },
+          data: { pausedAt: null, resumedAt: new Date() },
+          select: controlFields,
+        });
+      }, { isolationLevel: 'ReadCommitted' });
+    },
+  };
+}

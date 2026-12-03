@@ -30,6 +30,7 @@ model WhatsAppMessage {
   receivedAt       DateTime      @default(now())
 
   agentJob         AgentJob?
+  agentReply       AgentReply?
 
   @@unique([accountId, phoneNumberId, wamid], map: "wa_message_identity")
   @@index([accountId, phoneNumberId, peerUserId, sentAt], map: "wa_message_peer")
@@ -71,7 +72,9 @@ model WhatsAppMessageChange {
 }
 
 model AgentThread {
-  threadKey String @id @db.Char(64)
+  threadKey String    @id @db.Char(64)
+  pausedAt  DateTime?
+  resumedAt DateTime?
 }
 
 model AgentJob {
@@ -83,7 +86,28 @@ model AgentJob {
   leaseToken   String?         @db.Char(36)
   finishedAt   DateTime?
   failedAt     DateTime?
+  reply        AgentReply?
 
   @@index([finishedAt, availableAt, messageRowId], map: "agent_job_ready")
   @@index([threadKey, finishedAt, messageRowId], map: "agent_job_thread")
+}
+
+enum AgentReplyState {
+  SENDING
+  ACCEPTED
+  REJECTED
+  UNKNOWN
+  SUPPRESSED
+}
+
+model AgentReply {
+  jobId         BigInt           @id
+  job           AgentJob         @relation(fields: [jobId], references: [messageRowId], onDelete: Cascade)
+  state         AgentReplyState
+  outgoingRowId BigInt?          @unique
+  outgoing      WhatsAppMessage? @relation(fields: [outgoingRowId], references: [rowId], onDelete: SetNull)
+  providerWamid String?          @db.VarChar(512)
+  providerCode  Int?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
 }

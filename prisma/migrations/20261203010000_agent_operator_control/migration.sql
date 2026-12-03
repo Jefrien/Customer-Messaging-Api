@@ -1,0 +1,3 @@
+ALTER TABLE `AgentThread`
+    ADD COLUMN `pausedAt` DATETIME(3) NULL,
+    ADD COLUMN `resumedAt` DATETIME(3) NULL;

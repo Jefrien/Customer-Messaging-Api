@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { Prisma } from '../../generated/prisma/client.ts';
 import type { PrismaClient } from '../../generated/prisma/client.ts';
+import { readAgentControl, recordOperatorTakeover } from '../agent/conversation-agent-control.ts';
+import { lockConversation, resolveConversationIdentity } from './conversation-scope.ts';
 import type { HandleConversationEvent } from './conversation-event.ts';
 
 interface AgentQueueOptions {
@@ -13,23 +15,25 @@ export function createMessageRepository(db: PrismaClient, agentQueue?: AgentQueu
       switch (event.kind) {
         case 'message': {
           const { id: wamid, timestamp: sentAt, ...data } = event.message;
-          if (agentQueue && data.origin === 'CUSTOMER') {
-            const peer = data.peerUserId ? ['bsuid', data.peerUserId] : ['phone', data.peerPhone];
-            const threadKey = createHash('sha256')
-              .update(JSON.stringify([data.accountId, data.phoneNumberId, ...peer]))
-              .digest('hex');
-
-            await db.$transaction(async (tx) => {
-              // Serialize inserts for this thread in the same order the worker will claim them.
-              await tx.$executeRaw`
-                INSERT INTO AgentThread (threadKey) VALUES (${threadKey})
-                ON DUPLICATE KEY UPDATE threadKey = ${threadKey}
-              `;
-              await tx.whatsAppMessage.create({
-                data: { ...data, wamid, sentAt, agentJob: { create: { threadKey } } },
+          const identity = agentQueue && resolveConversationIdentity(data);
+          if (identity) {
+            const incoming = data.origin === 'CUSTOMER';
+            const queued = await db.$transaction(async (tx) => {
+              const threadKey = await lockConversation(tx, identity);
+              const control = incoming ? await readAgentControl(tx, threadKey) : null;
+              const queueMessage = incoming && !control?.pausedAt;
+              const { receivedAt } = await tx.whatsAppMessage.create({
+                data: { ...data, wamid, sentAt, agentJob: queueMessage ? { create: { threadKey } } : undefined },
+                select: { receivedAt: true },
               });
+              if (!incoming) {
+                await recordOperatorTakeover(tx, threadKey, sentAt, receivedAt);
+              }
+              return queueMessage;
             });
-            agentQueue.notify?.();
+            if (queued) {
+              agentQueue?.notify?.();
+            }
           } else {
             await db.whatsAppMessage.create({ data: { ...data, wamid, sentAt } });
           }

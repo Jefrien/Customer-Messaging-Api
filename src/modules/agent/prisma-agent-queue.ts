@@ -1,23 +1,38 @@
 import { randomUUID } from 'node:crypto';
 import type { PrismaClient } from '../../generated/prisma/client.ts';
+import { isAgentJobAllowed, readAgentControl } from './conversation-agent-control.ts';
 import type { IncomingMessage } from '../conversations/conversation-event.ts';
 
 export const agentJobLeaseMs = 60_000;
 const maxAttempts = 5;
 
-interface ClaimedAgentJob {
+export interface ClaimedAgentJob {
+  kind: 'claimed';
   id: bigint;
   leaseToken: string;
   attempts: number;
   message: IncomingMessage;
 }
 
+interface SkippedAgentJob {
+  kind: 'skipped';
+  id: bigint;
+}
+
+interface DiscardedAgentJob {
+  kind: 'discarded';
+  id: bigint;
+  attempts: number;
+  reason: 'attempts-exhausted' | 'invalid-payload';
+}
+
 export function createAgentQueue(db: PrismaClient) {
   return {
-    claim: (): Promise<ClaimedAgentJob | undefined> => db.$transaction(async (tx) => {
-      const [next] = await tx.$queryRaw<{ messageRowId: bigint }[]>`
-        SELECT job.messageRowId
+    claim: (): Promise<ClaimedAgentJob | DiscardedAgentJob | SkippedAgentJob | undefined> => db.$transaction(async (tx) => {
+      const [next] = await tx.$queryRaw<{ messageRowId: bigint; attempts: number; threadKey: string; receivedAt: Date }[]>`
+        SELECT job.messageRowId, job.attempts, job.threadKey, message.receivedAt
         FROM AgentJob AS job
+        JOIN WhatsAppMessage AS message ON message.rowId = job.messageRowId
         WHERE job.finishedAt IS NULL AND job.availableAt <= CURRENT_TIMESTAMP(3)
           AND NOT EXISTS (
             SELECT 1 FROM AgentJob AS previous
@@ -33,22 +48,35 @@ export function createAgentQueue(db: PrismaClient) {
         return;
       }
 
+      const where = { messageRowId: next.messageRowId };
+      const control = await readAgentControl(tx, next.threadKey);
+      if (!isAgentJobAllowed(control, next.receivedAt)) {
+        await tx.agentJob.update({ where, data: { finishedAt: new Date(), leaseToken: null } });
+        return { kind: 'skipped', id: next.messageRowId };
+      }
+
+      if (next.attempts >= maxAttempts) {
+        // A worker may have exited during its last attempt without recording the result.
+        const now = new Date();
+        await tx.agentJob.update({ where, data: { finishedAt: now, failedAt: now, leaseToken: null } });
+        return { kind: 'discarded', id: next.messageRowId, attempts: next.attempts, reason: 'attempts-exhausted' };
+      }
+
       const leaseToken = randomUUID();
       const job = await tx.agentJob.update({
-        where: next,
+        where,
         data: { leaseToken, attempts: { increment: 1 }, availableAt: new Date(Date.now() + agentJobLeaseMs) },
         include: { message: true },
       });
       const { accountId, phoneNumberId, wamid, type, peerPhone, peerUserId, peerParentUserId, sentAt, payload } = job.message;
       if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
-        await tx.agentJob.update({
-          where: next,
-          data: { finishedAt: new Date(), failedAt: new Date(), leaseToken: null },
-        });
-        return;
+        const now = new Date();
+        await tx.agentJob.update({ where, data: { finishedAt: now, failedAt: now, leaseToken: null } });
+        return { kind: 'discarded', id: next.messageRowId, attempts: job.attempts, reason: 'invalid-payload' };
       }
 
       return {
+        kind: 'claimed',
         id: next.messageRowId,
         leaseToken,
         attempts: job.attempts,
@@ -80,7 +108,13 @@ export function createAgentQueue(db: PrismaClient) {
           availableAt: succeeded || exhausted ? now : new Date(now.getTime() + 2 ** (job.attempts - 1) * 1_000),
         },
       });
-      return result.count === 1;
+      if (result.count === 0) {
+        return 'lease-lost';
+      }
+      if (succeeded) {
+        return 'completed';
+      }
+      return exhausted ? 'failed' : 'retry';
     },
   };
 }

@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyPluginAsync } from 'fastify';
+import type { createConversationAgentControl } from '../agent/conversation-agent-control.ts';
 import type { createConversationSender } from './send-conversation-message.ts';
 import type { ConversationMessage, ConversationReader } from './conversation-reader.ts';
 import { conversationId, encodeOpaque, parseConversationId, parseListCursor, parseRowId } from './conversation-pagination.ts';
@@ -7,6 +8,7 @@ import { conversationId, encodeOpaque, parseConversationId, parseListCursor, par
 export interface ConversationRoutesOptions {
   token?: string;
   reader: ConversationReader;
+  agentControl?: ReturnType<typeof createConversationAgentControl>;
   send?: ReturnType<typeof createConversationSender>;
   markRead?: (phoneNumberId: string, wamid: string, typing: boolean) => Promise<boolean>;
 }
@@ -38,7 +40,7 @@ function digest(value: string) {
   return createHash('sha256').update(value).digest();
 }
 
-export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> = async (app, { token, reader, send, markRead }) => {
+export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> = async (app, { token, reader, send, markRead, agentControl }) => {
   const expected = token ? digest(token) : undefined;
 
   app.addHook('onRequest', async (request, reply) => {
@@ -148,12 +150,16 @@ export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> =
           request.log.error({ wamid: result.wamid }, 'Meta accepted the message but saving it failed');
           return reply.code(202).send({ wamid: result.wamid, status: 'accepted', persisted: false });
         case 'rejected':
+          if (result.providerCode !== 131047) {
+            request.log.warn({ providerCode: result.providerCode }, 'WhatsApp rejected an outgoing message');
+          }
           return reply.code(result.providerCode === 131047 ? 422 : 502).send({
             status: 'rejected',
             message: result.providerCode === 131047 ? 'The WhatsApp customer service window has expired' : 'WhatsApp rejected the message',
             providerCode: result.providerCode,
           });
         case 'unknown':
+          request.log.warn('Could not confirm WhatsApp send outcome');
           return reply.code(502).send({ status: 'unknown', message: 'WhatsApp acceptance could not be confirmed' });
       }
     },
@@ -192,10 +198,32 @@ export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> =
       }
 
       if (!await markRead(identity.phoneNumberId, wamid, typing)) {
+        request.log.warn({ wamid, typing }, 'WhatsApp did not confirm the read receipt');
         return reply.code(502).send({ message: 'WhatsApp did not confirm the read receipt' });
       }
 
       return { wamid, status: 'read', typing };
     },
   );
+
+  app.route<{ Params: { id: string } }>({
+    method: ['GET', 'POST'],
+    url: '/conversations/:id/agent',
+    schema: { params: conversationParams },
+    async handler(request, reply) {
+      if (!agentControl) {
+        return reply.code(503).send({ message: 'Conversation agent control is not configured' });
+      }
+
+      const identity = parseConversationId(request.params.id);
+      const control = identity && await (request.method === 'POST'
+        ? agentControl.resume(identity)
+        : agentControl.get(identity));
+      if (!control) {
+        return reply.code(404).send({ message: 'Conversation not found' });
+      }
+
+      return { status: control.pausedAt ? 'paused' : 'enabled', ...control };
+    },
+  });
 };
