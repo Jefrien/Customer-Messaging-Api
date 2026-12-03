@@ -27,6 +27,16 @@ export interface ConversationSummary {
   latestMessage: ConversationMessage;
 }
 
+export interface ContactNames {
+  metaName: string | null;
+  customName: string | null;
+}
+
+export interface ContactDirectory {
+  getMany(identities: ConversationIdentity[]): Promise<Map<string, ContactNames>>;
+  setCustomName(identity: ConversationIdentity, name: string | null): Promise<ContactNames>;
+}
+
 export interface ConversationPage {
   snapshot: bigint;
   before?: bigint;
@@ -43,4 +53,5 @@ export interface ConversationReader {
     peerParentUserId: string | null;
   } | null>;
   messages(identity: ConversationIdentity, before: bigint | undefined, limit: number): Promise<ConversationMessageWithStatus[]>;
+  mediaMessage(identity: ConversationIdentity, wamid: string): Promise<{ type: string; payload: JsonValue } | null>;
 }

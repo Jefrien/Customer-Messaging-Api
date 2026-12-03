@@ -21,6 +21,7 @@ function parseMessage(
   accountId: string,
   phoneNumberId: string,
   echo: boolean,
+  contacts: JsonValue[],
 ): ConversationEvent | undefined {
   if (!isObject(payload)) {
     return;
@@ -48,6 +49,14 @@ function parseMessage(
     return;
   }
 
+  const profileName = echo ? null : contacts.flatMap((contact) => {
+    if (!isObject(contact) || !isObject(contact.profile)) return [];
+    const name = identifier(contact.profile.name)?.trim();
+    const waId = identifier(contact.wa_id)?.replace(/^\+/, '');
+    if (!name || name.length > 160 || (waId && waId !== peerPhone && waId !== peerUserId)) return [];
+    return [{ name, waId }];
+  }).find(({ waId }) => waId === peerPhone || waId === peerUserId)?.name ?? null;
+
   return {
     kind: 'message',
     message: {
@@ -57,6 +66,7 @@ function parseMessage(
       peerPhone,
       peerUserId,
       peerParentUserId: identifier(echo ? payload.to_parent_user_id : payload.from_parent_user_id),
+      profileName,
     },
   };
 }
@@ -93,12 +103,13 @@ export function parseEvents(body: JsonValue): ConversationEvent[] | undefined {
       const phoneNumberId = value.metadata.phone_number_id;
       const messages = echo ? value.message_echoes : value.messages ?? [];
       const statuses = echo ? [] : value.statuses ?? [];
+      const contacts = !echo && Array.isArray(value.contacts) ? value.contacts : [];
       if (!Array.isArray(messages) || !Array.isArray(statuses)) {
         return;
       }
 
       for (const payload of messages) {
-        const event = parseMessage(payload, accountId, phoneNumberId, echo);
+        const event = parseMessage(payload, accountId, phoneNumberId, echo, contacts);
         if (!event) {
           return;
         }

@@ -3,14 +3,18 @@ import type { FastifyPluginAsync } from 'fastify';
 import type { createConversationAgentControl } from '../agent/conversation-agent-control.ts';
 import type { ConversationAgentControl } from '../agent/conversation-agent-control.ts';
 import type { createStaffAuthService } from '../auth/staff-auth.ts';
+import type { WhatsAppMediaLibrary } from '../whatsapp/media-library.ts';
 import type { createConversationSender } from './send-conversation-message.ts';
-import type { ConversationMessage, ConversationReader } from './conversation-reader.ts';
+import type { ContactDirectory, ContactNames, ConversationMessage, ConversationReader } from './conversation-reader.ts';
 import { conversationId, encodeOpaque, parseConversationId, parseListCursor, parseRowId } from './conversation-pagination.ts';
+import { conversationKey } from './conversation-scope.ts';
 
 export interface ConversationRoutesOptions {
   token?: string;
   auth?: ReturnType<typeof createStaffAuthService>;
   reader: ConversationReader;
+  contacts?: ContactDirectory;
+  media?: WhatsAppMediaLibrary;
   agentControl?: ReturnType<typeof createConversationAgentControl>;
   send?: ReturnType<typeof createConversationSender>;
   markRead?: (phoneNumberId: string, wamid: string, typing: boolean) => Promise<boolean>;
@@ -48,11 +52,15 @@ function serializeAgentControl(control: ConversationAgentControl) {
   };
 }
 
+function contactDisplayName(names: ContactNames | undefined, fallback: string | null) {
+  return names?.customName || names?.metaName || fallback || 'Contacto';
+}
+
 function digest(value: string) {
   return createHash('sha256').update(value).digest();
 }
 
-export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> = async (app, { token, auth, reader, send, markRead, agentControl }) => {
+export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> = async (app, { token, auth, reader, contacts, media, send, markRead, agentControl }) => {
   const expected = token ? digest(token) : undefined;
   const failedLogins = new Map<string, { count: number; resetAt: number }>();
 
@@ -145,21 +153,62 @@ export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> =
     const snapshot = page?.snapshot ?? await reader.latestRowId();
     const rows = await reader.list({ snapshot, before: page?.before, limit: size + 1 });
     const items = rows.slice(0, size);
-    const agentStates = agentControl ? await agentControl.list(items.map((item) => item.identity)) : [];
+    const [agentStates, contactNames] = await Promise.all([
+      agentControl ? agentControl.list(items.map((item) => item.identity)) : [],
+      contacts ? contacts.getMany(items.map((item) => item.identity)) : new Map<string, ContactNames>(),
+    ]);
     return {
-      items: items.map(({ identity, latestMessage, ...peer }, index) => ({
-        id: conversationId(identity),
-        accountId: identity.accountId,
-        phoneNumberId: identity.phoneNumberId,
-        ...peer,
-        latestMessage: serializeMessage(latestMessage),
-        agentStatus: agentControl ? serializeAgentControl(agentStates[index] ?? { pausedAt: null, resumedAt: null }) : null,
-      })),
+      items: items.map(({ identity, latestMessage, ...peer }, index) => {
+        const names = contactNames.get(conversationKey(identity));
+        return {
+          id: conversationId(identity),
+          accountId: identity.accountId,
+          phoneNumberId: identity.phoneNumberId,
+          ...peer,
+          metaName: names?.metaName ?? null,
+          customName: names?.customName ?? null,
+          displayName: contactDisplayName(names, peer.peerPhone || peer.peerUserId),
+          latestMessage: serializeMessage(latestMessage),
+          agentStatus: agentControl ? serializeAgentControl(agentStates[index] ?? { pausedAt: null, resumedAt: null }) : null,
+        };
+      }),
       nextCursor: rows.length > size
         ? encodeOpaque([String(snapshot), String(items[size - 1].latestMessage.rowId)])
         : null,
     };
   });
+
+  app.patch<{ Params: { id: string }; Body: { name: string | null } }>(
+    '/conversations/:id/contact',
+    {
+      schema: {
+        params: conversationParams,
+        body: {
+          type: 'object',
+          required: ['name'],
+          properties: { name: { anyOf: [{ type: 'string', minLength: 1, maxLength: 160 }, { type: 'null' }] } },
+          additionalProperties: false,
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!contacts) return reply.code(503).send({ message: 'Contact names are not configured' });
+      const identity = parseConversationId(request.params.id);
+      if (!identity || !await reader.exists(identity)) {
+        return reply.code(404).send({ message: 'Conversation not found' });
+      }
+      const name = typeof request.body.name === 'string' ? request.body.name.trim() : null;
+      if (typeof request.body.name === 'string' && !name) {
+        return reply.code(400).send({ message: 'Name cannot be blank; use null to clear the custom name' });
+      }
+      const names = await contacts.setCustomName(identity, name);
+      const peer = await reader.recipientDetails(identity);
+      return {
+        ...names,
+        displayName: contactDisplayName(names, peer?.peerPhone || identity.peer.value),
+      };
+    },
+  );
 
   app.get<{ Params: { id: string }; Querystring: PageQuery }>(
     '/conversations/:id/messages',
@@ -192,6 +241,54 @@ export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> =
         items: items.map(serializeMessage),
         nextCursor: rows.length > size ? String(items[size - 1].rowId) : null,
       };
+    },
+  );
+
+  app.get<{ Params: { id: string; wamid: string } }>(
+    '/conversations/:id/messages/:wamid/media',
+    {
+      schema: {
+        params: {
+          type: 'object',
+          required: ['id', 'wamid'],
+          properties: {
+            id: { type: 'string', maxLength: 2048 },
+            wamid: { type: 'string', pattern: '^wamid\\.\\S+$', maxLength: 512 },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!media) return reply.code(503).send({ message: 'WhatsApp media is not configured' });
+      const identity = parseConversationId(request.params.id);
+      if (!identity) return reply.code(404).send({ message: 'Media not found' });
+      const message = await reader.mediaMessage(identity, request.params.wamid);
+      if (!message || (message.type !== 'image' && message.type !== 'audio')) {
+        return reply.code(404).send({ message: 'Media not found' });
+      }
+
+      const payload = message.payload;
+      const mediaObject = typeof payload === 'object' && payload !== null && !Array.isArray(payload)
+        ? payload[message.type]
+        : undefined;
+      const mediaId = typeof mediaObject === 'object' && mediaObject !== null && !Array.isArray(mediaObject)
+        ? mediaObject.id
+        : undefined;
+      if (typeof mediaId !== 'string') return reply.code(404).send({ message: 'Media is not available for this message' });
+
+      const stored = await media.get(identity, mediaId, message.type);
+      if (!stored) {
+        request.log.warn({ conversationId: request.params.id, wamid: request.params.wamid, type: message.type }, 'WhatsApp media download failed');
+        return reply.code(502).send({ message: 'WhatsApp media could not be downloaded' });
+      }
+
+      return reply
+        .header('Content-Type', stored.mimeType)
+        .header('Content-Length', stored.bytes.byteLength)
+        .header('Content-Disposition', 'inline')
+        .header('Cache-Control', 'private, no-store')
+        .header('X-Content-Type-Options', 'nosniff')
+        .send(stored.bytes);
     },
   );
 

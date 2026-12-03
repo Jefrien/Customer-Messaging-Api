@@ -113,5 +113,12 @@ export function createConversationReader(db: PrismaClient): ConversationReader {
         deliveryStatus: byWamid.get(message.wamid) ?? null,
       }));
     },
+
+    mediaMessage(identity, wamid) {
+      return db.whatsAppMessage.findFirst({
+        where: { ...conversationFilter(identity), wamid },
+        select: { type: true, payload: true },
+      });
+    },
   };
 }

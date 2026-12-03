@@ -38,6 +38,21 @@ model WhatsAppMessage {
   @@index([accountId, phoneNumberId, peerPhone, sentAt], map: "wa_message_phone")
 }
 
+model WhatsAppContact {
+  threadKey     String   @id @db.Char(64)
+  accountId     String   @db.VarChar(64)
+  phoneNumberId String   @db.VarChar(64)
+  peerPhone     String?  @db.VarChar(32)
+  peerUserId    String?  @db.VarChar(128)
+  metaName      String?  @db.VarChar(160)
+  customName    String?  @db.VarChar(160)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([accountId, phoneNumberId, peerPhone], map: "wa_contact_phone")
+  @@index([accountId, phoneNumberId, peerUserId], map: "wa_contact_user")
+}
+
 model WhatsAppMessageStatus {
   rowId         BigInt   @id @default(autoincrement())
   accountId     String   @db.VarChar(64)

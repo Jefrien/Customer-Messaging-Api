@@ -2,6 +2,9 @@ import { createConversationAgentControl } from './modules/agent/conversation-age
 import { createConversationSender } from './modules/conversations/send-conversation-message.ts';
 import { createWhatsAppReadReceiptSender, createWhatsAppTextSender } from './modules/whatsapp/cloud-api.ts';
 import { createConversationReader } from './modules/conversations/prisma-conversation-reader.ts';
+import { createPrismaContactDirectory } from './modules/conversations/prisma-contact-directory.ts';
+import { createWhatsAppMediaLibrary } from './modules/whatsapp/media-library.ts';
+import { createMediaCachingEventHandler } from './modules/whatsapp/cache-message-media.ts';
 import { createRedisWorkerSignal } from './infrastructure/redis-worker-signal.ts';
 import { createPrismaClient } from './infrastructure/prisma.ts';
 import { createMessageRepository } from './modules/conversations/prisma-message-repository.ts';
@@ -14,6 +17,7 @@ const {
   DATABASE_URL: databaseUrl,
   CONVERSATIONS_API_TOKEN: conversationsToken,
   META_ACCESS_TOKEN: metaAccessToken,
+  WHATSAPP_MEDIA_DIR: whatsappMediaDirectory,
   REDIS_URL: redisUrl,
   AGENT_QUEUE_ENABLED: agentQueueEnabled,
   CRM_ALLOWED_ORIGINS: allowedOrigins = 'capacitor://localhost,https://localhost,http://localhost,http://localhost:5173',
@@ -36,11 +40,16 @@ if (!databaseUrl) {
 
 const db = createPrismaClient(databaseUrl);
 const reader = createConversationReader(db);
+const contacts = createPrismaContactDirectory(db);
+const media = metaAccessToken ? createWhatsAppMediaLibrary(metaAccessToken, whatsappMediaDirectory || undefined) : undefined;
 const staffAuth = createStaffAuthService(db);
 const agentQueue = agentQueueEnabled === 'true'
   ? { notify: redisUrl ? createRedisWorkerSignal(redisUrl).notify : undefined }
   : undefined;
 const save = createMessageRepository(db, agentQueue);
+const handleWebhookEvent = media
+  ? createMediaCachingEventHandler(save, media, (context) => console.warn('WhatsApp media cache failed', context))
+  : save;
 const agentControl = createConversationAgentControl(db);
 const send = metaAccessToken
   ? createConversationSender(reader, createWhatsAppTextSender(metaAccessToken), save)
@@ -49,8 +58,8 @@ const markRead = metaAccessToken ? createWhatsAppReadReceiptSender(metaAccessTok
 const app = buildApp({
   verifyToken,
   appSecret,
-  handleEvent: save,
-}, true, { reader, token: conversationsToken, auth: staffAuth, send, markRead, agentControl },
+  handleEvent: handleWebhookEvent,
+}, true, { reader, contacts, media, token: conversationsToken, auth: staffAuth, send, markRead, agentControl },
 allowedOrigins.split(',').map((origin) => origin.trim()).filter(Boolean));
 
 app.addHook('onClose', async () => { await db.$disconnect(); });

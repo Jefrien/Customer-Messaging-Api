@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Bell, Check, CheckCheck, ChevronLeft, CircleHelp, Menu, MoreHorizontal, Search, Send, Settings2, ShieldCheck, Sparkles, UserRound, X } from 'lucide-react';
+import { Bell, Check, CheckCheck, ChevronLeft, CircleHelp, Menu, MoreHorizontal, Pencil, Search, Send, Settings2, ShieldCheck, Sparkles, UserRound, X } from 'lucide-react';
 import { api, type AgentState, type Conversation, type ConversationMessage } from './lib/api';
 import { clearSession, readSession, writeSession } from './lib/session';
 import { Button } from './components/ui/button';
@@ -16,6 +16,76 @@ function messageText(message: ConversationMessage | Conversation['latestMessage'
   if (message.type === 'video') return '🎬 Video';
   if (message.type === 'document') return '📎 Documento';
   return 'Mensaje';
+}
+
+function mediaDetails(message: ConversationMessage) {
+  const value = message.payload[message.type];
+  const media = typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+  const link = message.type === 'image' && message.origin !== 'CUSTOMER' && typeof media.link === 'string' && media.link.startsWith('https://')
+    ? media.link
+    : null;
+  return {
+    id: typeof media.id === 'string' ? media.id : null,
+    link,
+    caption: typeof media.caption === 'string' ? media.caption : '',
+  };
+}
+
+function MediaAttachment({ conversationId, message }: { conversationId: string; message: ConversationMessage }) {
+  const mediaRef = useRef<HTMLDivElement>(null);
+  const [src, setSrc] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [visible, setVisible] = useState(false);
+  const details = mediaDetails(message);
+
+  useEffect(() => {
+    if (visible || !mediaRef.current) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: '300px' });
+    observer.observe(mediaRef.current);
+    return () => observer.disconnect();
+  }, [visible]);
+
+  useEffect(() => {
+    if (!visible) return;
+    let active = true;
+    let objectUrl: string | undefined;
+    setLoading(true);
+    setFailed(false);
+    setSrc(details.link);
+    if (details.link) {
+      setLoading(false);
+    } else if (!details.id) {
+      setLoading(false);
+      setFailed(true);
+    } else {
+      void api.mediaBlob(conversationId, message.wamid)
+        .then((blob) => {
+          if (!active) return;
+          objectUrl = URL.createObjectURL(blob);
+          setSrc(objectUrl);
+        })
+        .catch(() => { if (active) setFailed(true); })
+        .finally(() => { if (active) setLoading(false); });
+    }
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [conversationId, message.wamid, details.id, details.link, retry, visible]);
+
+  if (!visible || loading) return <div ref={mediaRef} className="media-loading">{visible ? `Cargando ${message.type === 'audio' ? 'audio' : 'imagen'}…` : 'Medio de WhatsApp'}</div>;
+  if (failed || !src) return <button className="media-failed" onClick={() => setRetry((count) => count + 1)}>No se pudo cargar · Reintentar</button>;
+  if (message.type === 'audio') return <div className="media-audio"><audio controls preload="metadata" src={src}>Tu dispositivo no puede reproducir este audio.</audio></div>;
+  return <div className="media-image-wrap"><a href={src} target="_blank" rel="noreferrer"><img className="media-image" src={src} alt={details.caption || 'Imagen de WhatsApp'} referrerPolicy="no-referrer" /></a>{details.caption && <p className="media-caption">{details.caption}</p>}</div>;
 }
 
 function initials(value: string) {
@@ -88,11 +158,14 @@ export function App() {
   const [notice, setNotice] = useState('');
   const [showAdmin, setShowAdmin] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [nameEditorOpen, setNameEditorOpen] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
+  const [savingName, setSavingName] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
 
   const selected = conversations.find((item) => item.id === selectedId) ?? null;
   const visibleConversations = useMemo(() => conversations.filter((item) => {
-    const label = item.peerPhone ?? item.peerUserId ?? 'Contacto';
+    const label = item.displayName || item.peerPhone || item.peerUserId || 'Contacto';
     const matchesSearch = `${label} ${messageText(item.latestMessage)}`.toLowerCase().includes(search.toLowerCase());
     const matchesFilter = filter === 'all' || (filter === 'agent' ? item.agentStatus?.status !== 'paused' : item.agentStatus?.status === 'paused');
     return matchesSearch && matchesFilter;
@@ -189,6 +262,30 @@ export function App() {
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo reiniciar el contexto'); }
   }
 
+  function openNameEditor() {
+    if (!selected) return;
+    setNameDraft(selected.customName ?? '');
+    setMenuOpen(false);
+    setNameEditorOpen(true);
+  }
+
+  async function saveContactName(event: FormEvent) {
+    event.preventDefault();
+    if (!selected || savingName) return;
+    setSavingName(true);
+    setError('');
+    try {
+      const names = await api.setContactName(selected.id, nameDraft.trim() || null);
+      setConversations((current) => current.map((conversation) => conversation.id === selected.id
+        ? { ...conversation, ...names }
+        : conversation));
+      setNameEditorOpen(false);
+      setNotice(names.customName ? 'Nombre del contacto actualizado' : 'Se restauró el nombre de WhatsApp');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'No se pudo guardar el nombre');
+    } finally { setSavingName(false); }
+  }
+
   async function logout() {
     try { await api.logout(); } catch { /* The server session may already have expired. */ }
     await clearSession();
@@ -216,7 +313,7 @@ export function App() {
       <div className="list-heading"><span>RECIENTES</span><button onClick={() => void loadConversations()} title="Actualizar"><MoreHorizontal size={18} /></button></div>
       <div className="conversation-list">
         {visibleConversations.length === 0 ? <div className="empty-list"><div className="empty-icon"><Search size={20} /></div><strong>{search ? 'Sin resultados' : 'Tu bandeja está tranquila'}</strong><span>{search ? 'Prueba con otro nombre o mensaje.' : 'Cuando llegue un mensaje nuevo, aparecerá aquí.'}</span></div> : visibleConversations.map((item, index) => {
-          const name = item.peerPhone ?? item.peerUserId ?? 'Contacto';
+          const name = item.displayName || item.peerPhone || item.peerUserId || 'Contacto';
           const active = selectedId === item.id;
           return <button key={item.id} className={`conversation-row ${active ? 'selected' : ''}`} onClick={() => { setSelectedId(item.id); setError(''); }}>
             <div className={`avatar avatar-${index % 5}`}>{initials(name)}<i className="avatar-presence" /></div>
@@ -231,20 +328,22 @@ export function App() {
       {!selected ? <div className="welcome-panel"><div className="welcome-art"><div className="art-orbit orbit-one"/><div className="art-orbit orbit-two"/><div className="art-center"><span>dt</span><Sparkles size={22}/></div><div className="art-bubble bubble-one">Hola ✨</div><div className="art-bubble bubble-two"><CheckCheck size={15}/> Entregado</div></div><p className="eyebrow">ATENCIÓN CON CARIÑO</p><h2>Tus conversaciones,<br/><em>listas para continuar.</em></h2><p>Selecciona un chat de la bandeja y sigue la conversación desde aquí.</p><div className="welcome-stats"><div><strong>{conversations.length}</strong><span>conversaciones</span></div><i/><div><strong>{conversations.filter((item) => item.latestMessage.origin === 'CUSTOMER').length}</strong><span>por atender</span></div></div></div> : <>
         <header className="chat-header">
           <Button variant="ghost" size="icon" className="back-button" aria-label="Volver a la bandeja" onClick={() => setSelectedId(null)}><ChevronLeft size={22}/></Button>
-          <div className="avatar avatar-chat">{initials(selected.peerPhone ?? selected.peerUserId ?? 'C')}</div>
-          <div className="chat-person"><strong>{selected.peerPhone ?? selected.peerUserId ?? 'Contacto'}</strong><span><i/> WhatsApp · conversación activa</span></div>
-          <div className="chat-header-actions"><button className={`agent-pill ${agentState?.status === 'paused' ? 'paused' : ''}`} onClick={() => void toggleAgent()} title={agentState?.status === 'paused' ? 'Reactivar agente en este chat' : 'Pausar agente en este chat'}><Sparkles size={14}/>{agentState?.status === 'paused' ? 'Equipo al mando' : 'Agente activo'}</button><div className="menu-wrap"><Button variant="ghost" size="icon" aria-label="Más controles" onClick={() => setMenuOpen((value) => !value)}><MoreHorizontal size={21}/></Button>{menuOpen && <div className="action-menu"><button onClick={() => void resetContext()}><Sparkles size={16}/> Reiniciar contexto</button><button onClick={() => { setMenuOpen(false); setShowAdmin(true); }}><Settings2 size={16}/> Ver ajustes</button></div>}</div></div>
+          <div className="avatar avatar-chat">{initials(selected.displayName || selected.peerPhone || selected.peerUserId || 'C')}</div>
+          <div className="chat-person"><strong>{selected.displayName || selected.peerPhone || selected.peerUserId || 'Contacto'}</strong><span><i/> WhatsApp · conversación activa</span></div>
+          <div className="chat-header-actions"><button className={`agent-pill ${agentState?.status === 'paused' ? 'paused' : ''}`} onClick={() => void toggleAgent()} title={agentState?.status === 'paused' ? 'Reactivar agente en este chat' : 'Pausar agente en este chat'}><Sparkles size={14}/>{agentState?.status === 'paused' ? 'Equipo al mando' : 'Agente activo'}</button><div className="menu-wrap"><Button variant="ghost" size="icon" aria-label="Más controles" onClick={() => setMenuOpen((value) => !value)}><MoreHorizontal size={21}/></Button>{menuOpen && <div className="action-menu"><button onClick={openNameEditor}><Pencil size={16}/> Editar nombre</button><button onClick={() => void resetContext()}><Sparkles size={16}/> Reiniciar contexto</button><button onClick={() => { setMenuOpen(false); setShowAdmin(true); }}><Settings2 size={16}/> Ver ajustes</button></div>}</div></div>
         </header>
         {agentState?.status === 'paused' && <div className="takeover-banner"><div className="takeover-icon"><UserRound size={15}/></div><span><strong>El equipo tiene el control.</strong> El agente no responderá en este chat.</span><button onClick={() => void toggleAgent()}>Reactivar agente</button></div>}
         <div className="chat-background"><div className="date-chip">HOY</div>{loadingMessages ? <div className="loading-history">Cargando mensajes…</div> : messages.length === 0 ? <div className="message-empty">Todavía no hay mensajes en esta conversación.</div> : messages.map((message) => {
           const outgoing = message.origin !== 'CUSTOMER';
-          return <div key={message.wamid} className={`message-line ${outgoing ? 'outgoing' : 'incoming'}`}><div className="message-bubble">{!outgoing && <span className="message-sender">{selected.peerPhone ?? 'Cliente'}</span>}<p>{messageText(message)}</p><div className="message-meta"><time>{formatTime(message.sentAt ?? message.receivedAt)}</time>{outgoing && <CheckCheck size={14} className="message-check"/>}</div></div></div>;
+          return <div key={message.wamid} className={`message-line ${outgoing ? 'outgoing' : 'incoming'}`}><div className="message-bubble">{!outgoing && <span className="message-sender">{selected.displayName || selected.peerPhone || 'Cliente'}</span>}{message.type === 'image' || message.type === 'audio' ? <MediaAttachment conversationId={selected.id} message={message} /> : <p>{messageText(message)}</p>}<div className="message-meta"><time>{formatTime(message.sentAt ?? message.receivedAt)}</time>{outgoing && <CheckCheck size={14} className="message-check"/>}</div></div></div>;
         })}<div ref={endRef}/></div>
         <div className="composer-area"><div className="composer-hint"><span><ShieldCheck size={13}/> Respondes como equipo</span><span>Al enviar, el agente se pausará</span></div><form className="composer" onSubmit={(event) => void sendMessage(event)}><button type="button" className="compose-plus" aria-label="Adjuntar (próximamente)">+</button><input value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Escribe un mensaje…" aria-label="Mensaje"/><div className="compose-tools"><button type="button" aria-label="Ayuda"><CircleHelp size={17}/></button><Button size="icon" className="send-button" disabled={sending || !draft.trim()} aria-label="Enviar"><Send size={17}/></Button></div></form></div>
       </>}
     </section>
 
     {showAdmin && <div className="drawer-backdrop" onClick={() => setShowAdmin(false)}><aside className="admin-drawer" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">ESPACIO DE TRABAJO</span><h2>Administración</h2></div><Button variant="ghost" size="icon" onClick={() => setShowAdmin(false)} aria-label="Cerrar"><X size={19}/></Button></header><div className="admin-user"><div className="user-avatar large-user">{initials(user.email)}</div><div><strong>{user.email}</strong><span>Administrador</span></div></div><div className="setting-card"><div className="setting-icon"><ShieldCheck size={18}/></div><div><strong>Cuenta protegida</strong><span>Sesión individual de administrador</span></div><Check size={16}/></div><div className="setting-card"><div className="setting-icon violet"><Bell size={18}/></div><div><strong>Notificaciones push</strong><span>Falta conectar Firebase y el envío en servidor</span></div><span className="coming-soon">PRONTO</span></div><div className="drawer-divider"/><button className="drawer-logout" onClick={() => void logout()}><UserRound size={17}/> Cerrar sesión</button><p className="drawer-version">CUSTOMER MESSAGING <span>·</span> ADMIN</p></aside></div>}
+
+    {nameEditorOpen && selected && <div className="drawer-backdrop name-editor-backdrop" onClick={() => setNameEditorOpen(false)}><section className="name-dialog" role="dialog" aria-modal="true" aria-labelledby="name-dialog-title" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">CONTACTO</span><h2 id="name-dialog-title">Editar nombre</h2></div><Button variant="ghost" size="icon" onClick={() => setNameEditorOpen(false)} aria-label="Cerrar"><X size={19}/></Button></header><p>El cambio será visible para todos tus administradores.</p><form onSubmit={(event) => void saveContactName(event)}><label>Nombre visible<input autoFocus maxLength={160} value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} placeholder={selected.metaName || selected.peerPhone || selected.peerUserId || 'Nombre del contacto'} /></label><small>{selected.metaName ? `Nombre de WhatsApp: ${selected.metaName}` : 'Meta no envió un nombre de perfil.'} Deja el campo vacío para volver al nombre de WhatsApp o número.</small><div className="name-dialog-actions"><Button variant="ghost" type="button" onClick={() => setNameEditorOpen(false)}>Cancelar</Button><Button disabled={savingName}>{savingName ? 'Guardando…' : 'Guardar nombre'}</Button></div></form></section></div>}
 
     {(error || notice) && <div className={`toast ${error ? 'toast-error' : ''}`} role="status"><span>{error || notice}</span><button onClick={() => { setError(''); setNotice(''); }} aria-label="Cerrar"><X size={16}/></button></div>}
     <nav className="mobile-nav"><button className="active"><Menu size={18}/>Bandeja</button><button onClick={() => setShowAdmin(true)}><Settings2 size={18}/>Ajustes</button><div className="mobile-user">{initials(user.email)}</div></nav>

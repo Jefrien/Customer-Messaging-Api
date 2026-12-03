@@ -20,6 +20,9 @@ export interface Conversation {
   phoneNumberId: string;
   peerPhone: string | null;
   peerUserId: string | null;
+  metaName: string | null;
+  customName: string | null;
+  displayName: string;
   latestMessage: Omit<ConversationMessage, 'deliveryStatus'>;
   agentStatus: AgentState | null;
 }
@@ -57,11 +60,25 @@ export const api = {
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
   conversations: () => request<ApiPage<Conversation>>('/conversations?limit=50'),
   messages: (id: string) => request<ApiPage<ConversationMessage>>(`/conversations/${encodeURIComponent(id)}/messages?limit=50`),
+  mediaBlob: async (conversationId: string, wamid: string): Promise<Blob> => {
+    const token = await readSession();
+    const response = await fetch(`${apiBase}/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(wamid)}/media`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(typeof body.message === 'string' ? body.message : 'No se pudo cargar el archivo');
+    }
+    return response.blob();
+  },
   send: (id: string, text: string) => request<{ wamid: string; status: string }>(`/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify({ text }) }),
   agent: (id: string) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent`),
   pauseAgent: (id: string) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent/pause`, { method: 'POST' }),
   resumeAgent: (id: string) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent`, { method: 'POST' }),
   resetContext: (id: string) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent/context/reset`, { method: 'POST' }),
+  setContactName: (id: string, name: string | null) => request<{ metaName: string | null; customName: string | null; displayName: string }>(
+    `/conversations/${encodeURIComponent(id)}/contact`, { method: 'PATCH', body: JSON.stringify({ name }) },
+  ),
   markRead: (id: string, wamid: string) => request<{ wamid: string; status: string }>(
     `/conversations/${encodeURIComponent(id)}/read`, { method: 'POST', body: JSON.stringify({ wamid }) },
   ),

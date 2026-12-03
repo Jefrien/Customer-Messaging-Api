@@ -16,6 +16,7 @@ interface Message extends MessageIdentity {
   peerPhone: string | null;
   peerUserId: string | null;
   peerParentUserId: string | null;
+  profileName?: string | null;
 }
 
 export interface IncomingMessage extends Message {

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Prisma } from '../../generated/prisma/client.ts';
 import type { PrismaClient } from '../../generated/prisma/client.ts';
 import { readAgentControl, recordOperatorTakeover } from '../agent/conversation-agent-control.ts';
-import { lockConversation, resolveConversationIdentity } from './conversation-scope.ts';
+import { conversationKey, lockConversation, resolveConversationIdentity } from './conversation-scope.ts';
 import type { HandleConversationEvent } from './conversation-event.ts';
 
 interface AgentQueueOptions {
@@ -14,12 +14,26 @@ export function createMessageRepository(db: PrismaClient, agentQueue?: AgentQueu
     try {
       switch (event.kind) {
         case 'message': {
-          const { id: wamid, timestamp: sentAt, ...data } = event.message;
+          const { id: wamid, timestamp: sentAt, profileName, ...data } = event.message;
           const identity = resolveConversationIdentity(data);
           if (identity) {
             const incoming = data.origin === 'CUSTOMER';
             const queued = await db.$transaction(async (tx) => {
               const threadKey = await lockConversation(tx, identity);
+              if (profileName) {
+                await tx.whatsAppContact.upsert({
+                  where: { threadKey },
+                  create: {
+                    threadKey,
+                    accountId: identity.accountId,
+                    phoneNumberId: identity.phoneNumberId,
+                    peerPhone: data.peerPhone,
+                    peerUserId: data.peerUserId,
+                    metaName: profileName,
+                  },
+                  update: { metaName: profileName },
+                });
+              }
               const control = incoming ? await readAgentControl(tx, threadKey) : null;
               const queueMessage = Boolean(agentQueue && incoming && !control?.pausedAt);
               const { receivedAt } = await tx.whatsAppMessage.create({

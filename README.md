@@ -100,6 +100,10 @@ npm run android:open
 
 El primer build funcional incluye bandeja, búsqueda, historial, envío de texto (que toma el control del agente), pausa/reactivación y reset de contexto. El proyecto ya declara el plugin de notificaciones de Capacitor, pero la entrega de push aún necesita crear el proyecto Firebase, agregar `google-services.json` y conectar el registro del dispositivo y el envío desde el servidor. La tarjeta de ajustes muestra ese estado como pendiente.
 
+### Imágenes y audios
+
+La API guarda imágenes y audios recibidos en `storage/media/` para mostrarlos y reproducirlos dentro del chat. Intenta descargarlos en segundo plano al recibir el webhook y vuelve a intentarlo cuando un administrador los abre. Configura `WHATSAPP_MEDIA_DIR` si quieres usar otra ruta absoluta en el VPS. Esa carpeta está ignorada por Git y queda fuera del directorio `dist/`, así que los deploys no la reemplazan. Conserva esa carpeta y sus permisos al migrar el sitio o restaurar respaldos. El token de Meta permanece en el servidor. Meta permite descargar un media ID de webhook durante 7 días; por eso la descarga en segundo plano evita depender de que alguien abra el mensaje a tiempo.
+
 En el historial, cada mensaje incluye `deliveryStatus`, con el último `status` y su fecha `occurredAt`. El campo es `null` para mensajes entrantes y salientes sin estado recibido. Los estados se ordenan por la fecha del evento de Meta, aunque los webhooks lleguen desordenados.
 
 Las dos rutas responden con `items` y `nextCursor`. Para avanzar, envía el valor en `cursor` al mismo endpoint. Un cursor nulo indica que se alcanzó el final. `limit` admite de 1 a 100. El hilo se agrupa por cuenta, número comercial y BSUID. Los mensajes sin BSUID se agrupan con el teléfono disponible, por lo que un historial antiguo basado solo en teléfono puede aparecer separado.
