@@ -11,6 +11,7 @@ export interface ClaimedAgentJob {
   id: bigint;
   leaseToken: string;
   attempts: number;
+  contextResetAfterRowId: bigint | null;
   message: IncomingMessage;
 }
 
@@ -82,9 +83,15 @@ export function createAgentQueue(db: PrismaClient, ignoreMessagesBefore?: Date, 
       const leaseToken = randomUUID();
       const job = await tx.agentJob.update({
         where,
-        data: { leaseToken, attempts: { increment: 1 }, availableAt: new Date(Date.now() + agentJobLeaseMs) },
+        data: { leaseToken, attempts: { increment: 1 } },
         include: { message: true },
       });
+      // Claiming uses the database clock, so lease deadlines must use it too.
+      await tx.$executeRaw`
+        UPDATE AgentJob
+        SET availableAt = DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL ${agentJobLeaseMs * 1_000} MICROSECOND)
+        WHERE messageRowId = ${next.messageRowId} AND leaseToken = ${leaseToken}
+      `;
       const { accountId, phoneNumberId, wamid, type, peerPhone, peerUserId, peerParentUserId, sentAt, payload } = job.message;
       if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
         const now = new Date();
@@ -97,6 +104,7 @@ export function createAgentQueue(db: PrismaClient, ignoreMessagesBefore?: Date, 
         id: next.messageRowId,
         leaseToken,
         attempts: job.attempts,
+        contextResetAfterRowId: control?.contextResetAfterRowId ?? null,
         message: {
           accountId, phoneNumberId, id: wamid, type, peerPhone, peerUserId, peerParentUserId,
           timestamp: sentAt, payload, origin: 'CUSTOMER',
@@ -105,27 +113,33 @@ export function createAgentQueue(db: PrismaClient, ignoreMessagesBefore?: Date, 
     }, { isolationLevel: 'ReadCommitted' }),
 
     async renew(job: ClaimedAgentJob) {
-      const now = new Date();
-      const result = await db.agentJob.updateMany({
-        where: { messageRowId: job.id, leaseToken: job.leaseToken, availableAt: { gt: now }, finishedAt: null },
-        data: { availableAt: new Date(now.getTime() + agentJobLeaseMs) },
-      });
-      return result.count === 1;
+      const renewed = await db.$executeRaw`
+        UPDATE AgentJob
+        SET availableAt = DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL ${agentJobLeaseMs * 1_000} MICROSECOND)
+        WHERE messageRowId = ${job.id} AND leaseToken = ${job.leaseToken}
+          AND availableAt > CURRENT_TIMESTAMP(3) AND finishedAt IS NULL
+      `;
+      return renewed === 1;
     },
 
     async finish(job: ClaimedAgentJob, succeeded: boolean) {
-      const now = new Date();
       const exhausted = !succeeded && job.attempts >= maxAttempts;
-      const result = await db.agentJob.updateMany({
-        where: { messageRowId: job.id, leaseToken: job.leaseToken, availableAt: { gt: now }, finishedAt: null },
-        data: {
-          leaseToken: null,
-          finishedAt: succeeded || exhausted ? now : null,
-          failedAt: exhausted ? now : null,
-          availableAt: succeeded || exhausted ? now : new Date(now.getTime() + 2 ** (job.attempts - 1) * 1_000),
-        },
-      });
-      if (result.count === 0) {
+      const completed = succeeded || exhausted;
+      const retryDelayMicroseconds = 2 ** (job.attempts - 1) * 1_000_000;
+      const updated = await db.$executeRaw`
+        UPDATE AgentJob
+        SET leaseToken = NULL,
+            finishedAt = IF(${completed}, CURRENT_TIMESTAMP(3), NULL),
+            failedAt = IF(${exhausted}, CURRENT_TIMESTAMP(3), NULL),
+            availableAt = IF(
+              ${completed},
+              CURRENT_TIMESTAMP(3),
+              DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL ${retryDelayMicroseconds} MICROSECOND)
+            )
+        WHERE messageRowId = ${job.id} AND leaseToken = ${job.leaseToken}
+          AND availableAt > CURRENT_TIMESTAMP(3) AND finishedAt IS NULL
+      `;
+      if (updated === 0) {
         return 'lease-lost';
       }
       if (succeeded) {
