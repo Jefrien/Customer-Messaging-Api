@@ -110,6 +110,18 @@ const assistantBodySchema = {
   additionalProperties: false,
 };
 
+async function readOpenAiError(response: Response) {
+  const body = await response.json().catch(() => null) as { error?: { type?: unknown; code?: unknown; param?: unknown; message?: unknown } } | null;
+  const error = body?.error;
+  return {
+    requestId: response.headers.get('x-request-id') ?? undefined,
+    type: typeof error?.type === 'string' ? error.type.slice(0, 100) : undefined,
+    code: typeof error?.code === 'string' ? error.code.slice(0, 100) : undefined,
+    param: typeof error?.param === 'string' ? error.param.slice(0, 200) : undefined,
+    message: typeof error?.message === 'string' ? error.message.slice(0, 600) : undefined,
+  };
+}
+
 export const agentAdminRoutes: FastifyPluginAsync<AdminRoutesOptions> = async (app, { auth, configuration, reader }) => {
   app.addHook('onRequest', async (request, reply) => {
     const token = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(request.headers.authorization ?? '')?.[1];
@@ -221,7 +233,7 @@ export const agentAdminRoutes: FastifyPluginAsync<AdminRoutesOptions> = async (a
       return reply.code(502).send({ message: 'No se pudo conectar con OpenAI. Intenta otra vez.' });
     }
     if (!response.ok) {
-      request.log.warn({ status: response.status }, 'Admin configuration assistant request failed');
+      request.log.warn({ status: response.status, ...await readOpenAiError(response) }, 'Admin configuration assistant request failed');
       return reply.code(502).send({ message: 'El asistente de configuración no respondió. Revisa la API key y vuelve a intentar.' });
     }
 

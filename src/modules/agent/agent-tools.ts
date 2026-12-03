@@ -79,20 +79,20 @@ export const agentCustomToolsSchema = {
         anyOf: [
           {
             type: 'object', required: ['type', 'textTemplate'],
-            properties: { type: { const: 'send_message' }, textTemplate: { type: 'string', minLength: 1, maxLength: 4000 } }, additionalProperties: false,
+            properties: { type: { type: 'string', enum: ['send_message'] }, textTemplate: { type: 'string', minLength: 1, maxLength: 4000 } }, additionalProperties: false,
           },
           {
             type: 'object', required: ['type', 'imageUrlTemplate'],
-            properties: { type: { const: 'send_image' }, imageUrlTemplate: { type: 'string', minLength: 1, maxLength: 2048 } }, additionalProperties: false,
+            properties: { type: { type: 'string', enum: ['send_image'] }, imageUrlTemplate: { type: 'string', minLength: 1, maxLength: 2048 } }, additionalProperties: false,
           },
           {
             type: 'object', required: ['type', 'imageUrlTemplate', 'captionTemplate'],
-            properties: { type: { const: 'send_message_with_image' }, imageUrlTemplate: { type: 'string', minLength: 1, maxLength: 2048 }, captionTemplate: { type: 'string', minLength: 1, maxLength: 1000 } }, additionalProperties: false,
+            properties: { type: { type: 'string', enum: ['send_message_with_image'] }, imageUrlTemplate: { type: 'string', minLength: 1, maxLength: 2048 }, captionTemplate: { type: 'string', minLength: 1, maxLength: 1000 } }, additionalProperties: false,
           },
           {
             type: 'object', required: ['type', 'method', 'url', 'headers', 'bodyTemplate'],
             properties: {
-              type: { const: 'http_request' }, method: { type: 'string', enum: ['GET', 'POST', 'PUT', 'PATCH'] },
+              type: { type: 'string', enum: ['http_request'] }, method: { type: 'string', enum: ['GET', 'POST', 'PUT', 'PATCH'] },
               url: { type: 'string', minLength: 1, maxLength: 2048 },
               headers: { type: 'array', maxItems: 10, items: { type: 'object', required: ['name', 'value'], properties: { name: { type: 'string', maxLength: 80 }, value: { type: 'string', maxLength: 1000 } }, additionalProperties: false } },
               bodyTemplate: { type: ['string', 'null'], maxLength: 8000 },
