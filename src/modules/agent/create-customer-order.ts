@@ -3,6 +3,7 @@ import type { PrismaClient, Prisma } from '../../generated/prisma/client.ts';
 import type { ConversationIdentity } from '../conversations/conversation-reader.ts';
 import { conversationKey, lockConversation, resolveConversationIdentity } from '../conversations/conversation-scope.ts';
 import type { ClaimedAgentJob } from './prisma-agent-queue.ts';
+import { defaultAgentMenu, type AgentMenuProduct } from './agent-menu.ts';
 
 export type OrderItemInput = {
   product_code: string;
@@ -41,53 +42,9 @@ type OrderOutcome =
   | { status: 'handoff'; reason: string }
   | { status: 'invalid'; reason: string };
 
-export const catalogProductCodes = [
-  'cake_round_2', 'cake_round_3_4', 'cake_round_4_5', 'cake_round_6_8', 'cake_round_8_12', 'cake_round_12_16', 'cake_round_16_25',
-  'cake_square_3_4', 'cake_square_4_5', 'cake_square_6_8', 'cake_square_8_12', 'cake_square_12_16', 'cake_square_16_25', 'cake_square_25_35', 'cake_square_35_45', 'cake_square_50_100',
-  'three_milks_slice', 'brownie', 'cheesecake_slice', 'chocolate_cake_slice', 'chocoflan', 'red_velvet_slice', 'filled_cupcake', 'cremosita',
-  'ham_cheese_croissant', 'cinnamon_roll', 'filled_donut', 'alfajores_8', 'strawberry_cream_7oz', 'strawberry_cream_12oz', 'strawberry_cream_16oz',
-  'coffee', 'coffee_milk', 'smoothie', 'milkshake', 'frappe', 'cola_can',
-] as const;
-
-const products: Record<string, { name: string; price: number; kind: 'cake' | 'regular' | 'instant' }> = {
-  cake_round_2: { name: 'Pastel redondo para 2 porciones', price: 35, kind: 'cake' },
-  cake_round_3_4: { name: 'Pastel redondo para 3–4 porciones', price: 55, kind: 'cake' },
-  cake_round_4_5: { name: 'Pastel redondo para 4–5 porciones', price: 65, kind: 'cake' },
-  cake_round_6_8: { name: 'Pastel redondo para 6–8 porciones', price: 90, kind: 'cake' },
-  cake_round_8_12: { name: 'Pastel redondo para 8–12 porciones', price: 130, kind: 'cake' },
-  cake_round_12_16: { name: 'Pastel redondo para 12–16 porciones', price: 150, kind: 'cake' },
-  cake_round_16_25: { name: 'Pastel redondo para 16–25 porciones', price: 200, kind: 'cake' },
-  cake_square_3_4: { name: 'Pastel cuadrado para 3–4 porciones', price: 60, kind: 'cake' },
-  cake_square_4_5: { name: 'Pastel cuadrado para 4–5 porciones', price: 75, kind: 'cake' },
-  cake_square_6_8: { name: 'Pastel cuadrado para 6–8 porciones', price: 110, kind: 'cake' },
-  cake_square_8_12: { name: 'Pastel cuadrado para 8–12 porciones', price: 150, kind: 'cake' },
-  cake_square_12_16: { name: 'Pastel cuadrado para 12–16 porciones', price: 180, kind: 'cake' },
-  cake_square_16_25: { name: 'Pastel cuadrado para 16–25 porciones', price: 240, kind: 'cake' },
-  cake_square_25_35: { name: 'Pastel cuadrado para 25–35 porciones', price: 290, kind: 'cake' },
-  cake_square_35_45: { name: 'Pastel cuadrado para 35–45 porciones', price: 390, kind: 'cake' },
-  cake_square_50_100: { name: 'Pastel cuadrado para 50–100 porciones', price: 500, kind: 'cake' },
-  three_milks_slice: { name: 'Porción de tres leches', price: 15, kind: 'regular' },
-  brownie: { name: 'Brownie', price: 15, kind: 'regular' },
-  cheesecake_slice: { name: 'Pay de queso', price: 20, kind: 'regular' },
-  chocolate_cake_slice: { name: 'Porción de pastel de chocolate', price: 20, kind: 'regular' },
-  chocoflan: { name: 'Chocoflan', price: 20, kind: 'regular' },
-  red_velvet_slice: { name: 'Porción de red velvet', price: 20, kind: 'regular' },
-  filled_cupcake: { name: 'Cupcake relleno', price: 10, kind: 'regular' },
-  cremosita: { name: 'Cremosita', price: 10, kind: 'regular' },
-  ham_cheese_croissant: { name: 'Croissant de jamón y queso', price: 10, kind: 'regular' },
-  cinnamon_roll: { name: 'Rol de canela', price: 7, kind: 'regular' },
-  filled_donut: { name: 'Dona rellena', price: 7, kind: 'regular' },
-  alfajores_8: { name: 'Alfajores de dulce de leche (8 unidades)', price: 15, kind: 'regular' },
-  strawberry_cream_7oz: { name: 'Fresas con crema 7 oz', price: 15, kind: 'instant' },
-  strawberry_cream_12oz: { name: 'Fresas con crema 12 oz', price: 25, kind: 'instant' },
-  strawberry_cream_16oz: { name: 'Fresas con crema 16 oz', price: 30, kind: 'instant' },
-  coffee: { name: 'Café', price: 5, kind: 'regular' },
-  coffee_milk: { name: 'Café con leche o cremora', price: 7, kind: 'regular' },
-  smoothie: { name: 'Licuado', price: 15, kind: 'regular' },
-  milkshake: { name: 'Malteada', price: 20, kind: 'instant' },
-  frappe: { name: 'Frappé', price: 25, kind: 'instant' },
-  cola_can: { name: 'Coca-Cola en lata', price: 6, kind: 'regular' },
-};
+function productsByCode(menu: readonly AgentMenuProduct[]) {
+  return new Map(menu.map((product) => [product.code, product]));
+}
 
 const syrupNames: Record<NonNullable<OrderItemInput['cake_options']>['syrup'], string> = {
   none: 'sin almíbar especificado',
@@ -105,13 +62,13 @@ const fillingNames: Record<NonNullable<OrderItemInput['cake_options']>['filling'
   jam: 'mermelada',
 };
 
-function priceItems(items: OrderItemInput[]): PricedItem[] | undefined {
+function priceItems(items: OrderItemInput[], products: ReadonlyMap<string, AgentMenuProduct>): PricedItem[] | undefined {
   if (items.length < 1 || items.length > 20) return;
   const priced: PricedItem[] = [];
   for (const item of items) {
     if (!item || typeof item !== 'object' || Array.isArray(item) || typeof item.product_code !== 'string') return;
-    const product = products[item.product_code];
-    if (!product || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 50) return;
+    const product = products.get(item.product_code);
+    if (!product?.enabled || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 50) return;
     if (item.notes !== null && (typeof item.notes !== 'string' || item.notes.length > 1_000)) return;
     const hasCakeOptions = typeof item.cake_options === 'object' && item.cake_options !== null && !Array.isArray(item.cake_options);
     if ((product.kind === 'cake') !== hasCakeOptions || (product.kind !== 'cake' && item.cake_options !== null)) return;
@@ -129,7 +86,7 @@ function priceItems(items: OrderItemInput[]): PricedItem[] | undefined {
         || !['none', 'strawberry', 'peach', 'dulce_de_leche', 'jam'].includes(cake.filling)
         || (cake.writing !== null && (typeof cake.writing !== 'string' || cake.writing.length > 160))
       ) return;
-      if ((item.product_code === 'cake_square_35_45' || item.product_code === 'cake_square_50_100') && cake.bread === 'chocolate') {
+      if (!product.chocolateBreadAllowed && cake.bread === 'chocolate') {
         return;
       }
       if (cake.bread === 'chocolate') unitPrice += 10;
@@ -156,15 +113,15 @@ function priceItems(items: OrderItemInput[]): PricedItem[] | undefined {
   return priced;
 }
 
-function needsHuman(items: PricedItem[], request: CreateOrderInput, requestedAt: Date): string | undefined {
+function needsHuman(items: PricedItem[], request: CreateOrderInput, requestedAt: Date, products: ReadonlyMap<string, AgentMenuProduct>): string | undefined {
   if (request.fulfillment === 'delivery') return 'delivery_unavailable';
   if (!Number.isFinite(requestedAt.getTime())) return 'invalid_delivery_time';
   const localTime = request.requested_at.slice(11, 16);
   if (localTime < '08:30' || localTime > '19:00') return 'outside_business_hours';
 
-  const includesCake = items.some((item) => products[item.productCode]?.kind === 'cake');
+  const includesCake = items.some((item) => products.get(item.productCode)?.kind === 'cake');
   const includesPhoto = items.some((item) => item.options.ediblePhoto === true);
-  const hasUnverifiedInstantStock = items.some((item) => products[item.productCode]?.kind === 'regular');
+  const hasUnverifiedInstantStock = items.some((item) => products.get(item.productCode)?.kind === 'regular');
   const leadTime = requestedAt.getTime() - Date.now();
   if (leadTime < -15 * 60 * 1_000) return 'requested_time_has_passed';
 
@@ -180,7 +137,7 @@ function orderReference() {
 }
 
 export function createCustomerOrder(db: PrismaClient) {
-  return async (job: ClaimedAgentJob, input: CreateOrderInput): Promise<OrderOutcome> => {
+  return async (job: ClaimedAgentJob, input: CreateOrderInput, menu: readonly AgentMenuProduct[] = defaultAgentMenu): Promise<OrderOutcome> => {
     const identity = resolveConversationIdentity(job.message);
     if (!identity) return { status: 'invalid', reason: 'No se pudo identificar esta conversación.' };
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
@@ -196,7 +153,8 @@ export function createCustomerOrder(db: PrismaClient) {
       return { status: 'invalid', reason: 'El pedido no contiene productos o entrega válidos.' };
     }
 
-    const items = priceItems(input.items);
+    const products = productsByCode(menu);
+    const items = priceItems(input.items, products);
     if (!items) {
       return createHandoff(db, job, identity, 'UNSUPPORTED_PRODUCT', input as unknown as Prisma.InputJsonObject, 'producto_o_precio_requiere_revision');
     }
@@ -204,11 +162,11 @@ export function createCustomerOrder(db: PrismaClient) {
     if (!Number.isFinite(requestedAt.getTime()) || new Date(requestedAt.getTime() - 6 * 60 * 60 * 1_000).toISOString().slice(0, 16) !== input.requested_at.slice(0, 16)) {
       return { status: 'invalid', reason: 'La fecha indicada no es válida.' };
     }
-    const onlyOnDemandItems = items.every((item) => products[item.productCode]?.kind === 'instant');
+    const onlyOnDemandItems = items.every((item) => products.get(item.productCode)?.kind === 'instant');
     if (onlyOnDemandItems && requestedAt.getTime() < Date.now() && requestedAt.getTime() >= Date.now() - 15 * 60 * 1_000) {
       requestedAt = new Date();
     }
-    const handoffReason = needsHuman(items, input, requestedAt);
+    const handoffReason = needsHuman(items, input, requestedAt, products);
     if (handoffReason) {
       return createHandoff(db, job, identity, 'URGENT_ORDER', input as unknown as Prisma.InputJsonObject, handoffReason);
     }

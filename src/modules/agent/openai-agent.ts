@@ -6,11 +6,11 @@ import type { IncomingMessage, JsonObject, JsonValue } from '../conversations/co
 import type { Agent } from './agent.ts';
 import type { ClaimedAgentJob } from './prisma-agent-queue.ts';
 import type { createCatalogImageSender } from './send-catalog-image.ts';
-import { catalogProductCodes } from './create-customer-order.ts';
 import type { CreateOrderInput } from './create-customer-order.ts';
 import type { createCustomerOrder } from './create-customer-order.ts';
 import { recordAgentHandoff } from './create-customer-order.ts';
 import type { AgentConfigurationStore } from './agent-configuration.ts';
+import { defaultAgentMenu, formatAgentMenu, type AgentMenuProduct } from './agent-menu.ts';
 
 const defaultModel = 'gpt-6-luna';
 const maxKnowledgeCharacters = 60_000;
@@ -46,50 +46,52 @@ const catalogImageTool = {
   parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
 };
 
-const customerOrderTool = {
-  type: 'function',
-  name: 'create_customer_order',
-  description: 'Registra un pedido que el cliente ya aceptó. Usa solo los códigos y precios disponibles del catálogo; pide cualquier dato faltante antes. La fecha/hora debe ser ISO local de Guatemala con -06:00. La herramienta calcula el total y decide si requiere pago anticipado o revisión humana.',
-  strict: true,
-  parameters: {
-    type: 'object',
-    properties: {
-      customer_name: { type: 'string' },
-      requested_at: { type: 'string' },
-      fulfillment: { type: 'string', enum: ['pickup', 'delivery'] },
-      delivery_address: { type: ['string', 'null'] },
-      customer_notes: { type: ['string', 'null'] },
-      items: {
-        type: 'array',
+function customerOrderTool(menu: readonly AgentMenuProduct[]) {
+  return {
+    type: 'function',
+    name: 'create_customer_order',
+    description: 'Registra un pedido que el cliente ya aceptó. Usa solo los códigos y precios disponibles del catálogo; pide cualquier dato faltante antes. La fecha/hora debe ser ISO local de Guatemala con -06:00. La herramienta calcula el total y decide si requiere pago anticipado o revisión humana.',
+    strict: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        customer_name: { type: 'string' },
+        requested_at: { type: 'string' },
+        fulfillment: { type: 'string', enum: ['pickup', 'delivery'] },
+        delivery_address: { type: ['string', 'null'] },
+        customer_notes: { type: ['string', 'null'] },
         items: {
-          type: 'object',
-          properties: {
-            product_code: { type: 'string', enum: [...catalogProductCodes] },
-            quantity: { type: 'integer' },
-            cake_options: {
-              type: ['object', 'null'],
-              properties: {
-                bread: { type: 'string', enum: ['vanilla', 'chocolate'] },
-                theme: { type: 'boolean' },
-                edible_photo: { type: 'boolean' },
-                syrup: { type: 'string', enum: ['none', 'three_milks', 'coffee', 'strawberry', 'peach', 'regular_milk'] },
-                filling: { type: 'string', enum: ['none', 'strawberry', 'peach', 'dulce_de_leche', 'jam'] },
-                writing: { type: ['string', 'null'] },
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              product_code: { type: 'string', enum: menu.filter((product) => product.enabled).map((product) => product.code) },
+              quantity: { type: 'integer' },
+              cake_options: {
+                type: ['object', 'null'],
+                properties: {
+                  bread: { type: 'string', enum: ['vanilla', 'chocolate'] },
+                  theme: { type: 'boolean' },
+                  edible_photo: { type: 'boolean' },
+                  syrup: { type: 'string', enum: ['none', 'three_milks', 'coffee', 'strawberry', 'peach', 'regular_milk'] },
+                  filling: { type: 'string', enum: ['none', 'strawberry', 'peach', 'dulce_de_leche', 'jam'] },
+                  writing: { type: ['string', 'null'] },
+                },
+                required: ['bread', 'theme', 'edible_photo', 'syrup', 'filling', 'writing'],
+                additionalProperties: false,
               },
-              required: ['bread', 'theme', 'edible_photo', 'syrup', 'filling', 'writing'],
-              additionalProperties: false,
+              notes: { type: ['string', 'null'] },
             },
-            notes: { type: ['string', 'null'] },
+            required: ['product_code', 'quantity', 'cake_options', 'notes'],
+            additionalProperties: false,
           },
-          required: ['product_code', 'quantity', 'cake_options', 'notes'],
-          additionalProperties: false,
         },
       },
+      required: ['customer_name', 'requested_at', 'fulfillment', 'delivery_address', 'customer_notes', 'items'],
+      additionalProperties: false,
     },
-    required: ['customer_name', 'requested_at', 'fulfillment', 'delivery_address', 'customer_notes', 'items'],
-    additionalProperties: false,
-  },
-};
+  };
+}
 
 const humanHandoffTool = {
   type: 'function',
@@ -228,6 +230,8 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, knowledgeP
         `Datos de transferencia privados configurados por el propietario:\n${paymentDetails?.trim() || 'No hay cuentas configuradas; no inventes datos bancarios.'}`,
         `Fecha y hora actual del negocio: ${localNow} (America/Guatemala, UTC-06:00).`,
         'Puedes responder por texto y pausar una conversación para transferirla al personal.',
+        'El menú estructurado que aparece al final es la fuente autoritativa para nombres, precios, códigos y productos ofrecidos. Tiene prioridad sobre cualquier tabla o precio anterior dentro del documento de conocimiento. Que un producto aparezca en el menú no confirma existencias del día.',
+        `Menú estructurado actual:\n${formatAgentMenu(settings?.menuItems ?? defaultAgentMenu)}`,
         ...(toolSettings.send_catalog_image && sendCatalogImage ? [
           'Puedes enviar la imagen oficial del menú.',
           'Cada vez que el cliente solicite explícitamente el menú, catálogo, precios o tamaños de pasteles, llama a send_catalog_image antes de responder, aunque la imagen ya se haya enviado recientemente. El límite de 24 horas aplica únicamente a envíos proactivos no solicitados por el cliente.',
@@ -236,8 +240,7 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, knowledgeP
         ...(toolSettings.create_customer_order && createOrder ? [
           'Puedes registrar pedidos aceptados.',
           'Para completar una compra, recopila nombre, productos y cantidades, personalización, fecha y hora de recogida, y cualquier nota necesaria. No ofrezcas domicilio porque no está habilitado.',
-          'Antes de registrar el pedido, presenta un resumen con precios y total calculados desde el catálogo y espera que el cliente lo acepte. Nunca inventes descuentos, precios ni existencias. No preguntes si un pastel de Q200 es redondo o cuadrado: ese precio corresponde únicamente al redondo.',
-          `Los códigos product_code disponibles para create_customer_order son: ${catalogProductCodes.join(', ')}.`,
+          'Antes de registrar el pedido, presenta un resumen con precios y total calculados desde el catálogo y espera que el cliente lo acepte. Nunca inventes descuentos, precios ni existencias. Usa la presentación exacta que corresponda al producto seleccionado en el menú; no deduzcas formas o tamaños por equivalencia de precio.',
           'Llama create_customer_order solo después de la aceptación explícita del resumen. Usa requested_at como fecha/hora ISO con el offset -06:00 de Guatemala. La herramienta calcula y guarda el precio, crea la referencia y marca anticipo obligatorio cuando el total supera Q300. Si el anticipo es obligatorio, di que el pedido quedó pendiente de anticipo y que la fecha no está agendada todavía; no inventes el monto ni confirmes un pago.',
           'Cuando create_customer_order devuelva status="handoff", avisa brevemente que consultarás disponibilidad/preparación en el local y no prometas el pedido; el hilo se pausará. Cuando devuelva placed, informa que quedó registrado con la referencia. Cuando devuelva pending_payment, comunica que está pendiente del anticipo y aún no agendado. Si devuelve invalid, pide el dato faltante o transfiere al personal; no afirmes que se creó.',
         ] : ['No registres pedidos automáticamente. Puedes recopilar los datos y pedir ayuda al personal.']),
@@ -271,7 +274,7 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, knowledgeP
             ...((toolSettings.send_catalog_image && sendCatalogImage) || (toolSettings.create_customer_order && createOrder) || toolSettings.request_human_handoff ? {
               tools: [
                 ...(toolSettings.send_catalog_image && sendCatalogImage ? [catalogImageTool] : []),
-                ...(toolSettings.create_customer_order && createOrder ? [customerOrderTool] : []),
+                ...(toolSettings.create_customer_order && createOrder ? [customerOrderTool(settings?.menuItems ?? defaultAgentMenu)] : []),
                 ...(toolSettings.request_human_handoff ? [humanHandoffTool] : []),
               ],
               tool_choice: toolSettings.send_catalog_image && sendCatalogImage && round === 0 && shouldSendCatalogImage(currentText)
@@ -324,7 +327,7 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, knowledgeP
             continue;
           }
           if (call.name === 'create_customer_order' && toolSettings.create_customer_order && createOrder) {
-            const result = await createOrder(job, args as CreateOrderInput);
+            const result = await createOrder(job, args as CreateOrderInput, settings?.menuItems ?? defaultAgentMenu);
             if (result.status === 'handoff') handoffRequested = true;
             outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
             continue;

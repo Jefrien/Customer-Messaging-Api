@@ -123,7 +123,7 @@ pnpm --dir apps/dashboard dev
 
 Vite escucha en `http://localhost:5174` y reenvía las rutas de API a `VITE_API_PROXY_TARGET` (por defecto, el CRM de producción). El build usa la API de `https://crm.dulcetentaciongt.com`. Si publicas el panel en otro origen, agrega ese origen a `CRM_ALLOWED_ORIGINS` en el `.env` de la API y reinicia `customer-messaging-api`; por ejemplo, incluye `https://panel.dulcetentaciongt.com`.
 
-En **Agente** puedes editar las instrucciones adicionales, conocimiento, modelo, enlace del menú y herramientas permitidas. Cada publicación se aplica al siguiente mensaje y guarda una versión; restaurar una versión crea una nueva publicación. Las reglas de seguridad y la lógica tipada de las herramientas se mantienen en el servidor. La primera configuración importa `negocio.md` una vez como conocimiento inicial; desde entonces, el agente lee la versión de MySQL.
+En **Agente** puedes editar instrucciones, conocimiento, modelo y herramientas. La sección separada **Menú** permite cambiar la imagen oficial y administrar productos, precios, categorías y disponibilidad. Ese catálogo es la fuente usada por el agente al responder y por el servidor al validar los precios de pedidos; el menú publicado prevalece sobre precios incluidos en el conocimiento. Cada publicación crea una versión y se aplica al siguiente mensaje. Restaurar una versión también crea una publicación. La primera configuración importa `negocio.md` como conocimiento inicial; después, el agente lee la versión guardada en MySQL. Mantén en **Conocimiento** políticas, horarios y detalles del negocio; administra los precios vigentes en **Menú**.
 
 ### Imágenes y audios
 

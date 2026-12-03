@@ -272,6 +272,7 @@ model AgentConfiguration {
   instructions String                      @db.Text
   knowledge    String                      @db.LongText
   menuImageUrl String?                     @db.VarChar(2048)
+  menuItems    Json?
   tools        Json
   updatedBy    String?                     @db.VarChar(254)
   updatedAt    DateTime                    @updatedAt
@@ -287,6 +288,7 @@ model AgentConfigurationRevision {
   instructions String             @db.Text
   knowledge    String             @db.LongText
   menuImageUrl String?            @db.VarChar(2048)
+  menuItems    Json?
   tools        Json
   updatedBy    String?            @db.VarChar(254)
   createdAt    DateTime           @default(now())

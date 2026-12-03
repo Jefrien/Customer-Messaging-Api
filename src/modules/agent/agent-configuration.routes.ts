@@ -13,6 +13,15 @@ interface ConfigurationBody {
   instructions: string;
   knowledge: string;
   menuImageUrl: string | null;
+  menuItems: Array<{
+    code: string;
+    category: string;
+    name: string;
+    price: number;
+    kind: 'cake' | 'regular' | 'instant';
+    enabled: boolean;
+    chocolateBreadAllowed: boolean;
+  }>;
   tools: {
     send_catalog_image: boolean;
     create_customer_order: boolean;
@@ -22,13 +31,32 @@ interface ConfigurationBody {
 
 const bodySchema = {
   type: 'object',
-  required: ['expectedVersion', 'model', 'instructions', 'knowledge', 'menuImageUrl', 'tools'],
+  required: ['expectedVersion', 'model', 'instructions', 'knowledge', 'menuImageUrl', 'menuItems', 'tools'],
   properties: {
     expectedVersion: { type: 'integer', minimum: 1 },
     model: { type: 'string', minLength: 1, maxLength: 100 },
     instructions: { type: 'string', maxLength: 20_000 },
     knowledge: { type: 'string', minLength: 1, maxLength: 60_000 },
     menuImageUrl: { anyOf: [{ type: 'string', maxLength: 2048 }, { type: 'null' }] },
+    menuItems: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 200,
+      items: {
+        type: 'object',
+        required: ['code', 'category', 'name', 'price', 'kind', 'enabled', 'chocolateBreadAllowed'],
+        properties: {
+          code: { type: 'string', minLength: 2, maxLength: 64, pattern: '^[a-z0-9_]+$' },
+          category: { type: 'string', minLength: 1, maxLength: 80 },
+          name: { type: 'string', minLength: 1, maxLength: 160 },
+          price: { type: 'integer', minimum: 0, maximum: 1000000 },
+          kind: { type: 'string', enum: ['cake', 'regular', 'instant'] },
+          enabled: { type: 'boolean' },
+          chocolateBreadAllowed: { type: 'boolean' },
+        },
+        additionalProperties: false,
+      },
+    },
     tools: {
       type: 'object',
       required: ['send_catalog_image', 'create_customer_order', 'request_human_handoff'],

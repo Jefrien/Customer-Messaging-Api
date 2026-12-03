@@ -15,6 +15,7 @@ import { createPushDeviceDirectory } from './modules/notifications/push-device-d
 import { createFirebaseFcmSender } from './modules/notifications/firebase-fcm.ts';
 import { runPushNotificationWorker } from './modules/notifications/push-notification-worker.ts';
 import { createAgentConfigurationStore, defaultAgentToolSettings, loadLegacyAgentKnowledge } from './modules/agent/agent-configuration.ts';
+import { defaultAgentMenu } from './modules/agent/agent-menu.ts';
 
 const {
   DATABASE_URL: databaseUrl,
@@ -73,6 +74,7 @@ const agentConfiguration = createAgentConfigurationStore(db, async () => ({
   instructions: '',
   knowledge: await loadLegacyAgentKnowledge(),
   menuImageUrl: AGENT_MENU_IMAGE_URL || null,
+  menuItems: defaultAgentMenu,
   tools: defaultAgentToolSettings,
 }));
 const pushDevices = createPushDeviceDirectory(db);

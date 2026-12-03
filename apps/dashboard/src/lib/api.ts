@@ -50,12 +50,22 @@ export interface AgentToolSettings {
   create_customer_order: boolean;
   request_human_handoff: true;
 }
+export interface AgentMenuProduct {
+  code: string;
+  category: string;
+  name: string;
+  price: number;
+  kind: 'cake' | 'regular' | 'instant';
+  enabled: boolean;
+  chocolateBreadAllowed: boolean;
+}
 export interface AgentConfiguration {
   version: number;
   model: string;
   instructions: string;
   knowledge: string;
   menuImageUrl: string | null;
+  menuItems: AgentMenuProduct[];
   tools: AgentToolSettings;
   updatedBy: string | null;
   updatedAt: string;
@@ -66,7 +76,7 @@ export interface AgentConfigurationRevision {
   updatedBy: string | null;
   createdAt: string;
 }
-export type AgentConfigurationInput = Pick<AgentConfiguration, 'model' | 'instructions' | 'knowledge' | 'menuImageUrl' | 'tools'>;
+export type AgentConfigurationInput = Pick<AgentConfiguration, 'model' | 'instructions' | 'knowledge' | 'menuImageUrl' | 'menuItems' | 'tools'>;
 
 export function readSession() { return window.sessionStorage.getItem(sessionStorageKey); }
 export function storeSession(token: string) { window.sessionStorage.setItem(sessionStorageKey, token); }

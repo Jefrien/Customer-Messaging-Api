@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { Prisma, PrismaClient } from '../../generated/prisma/client.ts';
+import { menuFromJson, validateAgentMenu, type AgentMenuProduct } from './agent-menu.ts';
 
 const configurationId = 'primary';
 const maximumInstructionsCharacters = 20_000;
@@ -22,6 +23,7 @@ export interface AgentConfigurationData {
   instructions: string;
   knowledge: string;
   menuImageUrl: string | null;
+  menuItems: AgentMenuProduct[];
   tools: AgentToolSettings;
 }
 
@@ -86,6 +88,7 @@ function snapshot(row: {
   instructions: string;
   knowledge: string;
   menuImageUrl: string | null;
+  menuItems: Prisma.JsonValue | null;
   tools: Prisma.JsonValue;
   updatedBy: string | null;
   updatedAt: Date;
@@ -96,6 +99,7 @@ function snapshot(row: {
     instructions: row.instructions,
     knowledge: row.knowledge,
     menuImageUrl: row.menuImageUrl,
+    menuItems: menuFromJson(row.menuItems),
     tools: toolsFromJson(row.tools),
     updatedBy: row.updatedBy,
     updatedAt: row.updatedAt,
@@ -119,6 +123,11 @@ function validateConfiguration(value: AgentConfigurationData): AgentConfiguratio
       throw new AgentConfigurationValidationError('La URL del menú debe ser HTTPS o quedar vacía');
     }
   }
+  try {
+    validateAgentMenu(value.menuItems);
+  } catch (error) {
+    throw new AgentConfigurationValidationError(error instanceof Error ? error.message : 'El menú no es válido');
+  }
   if (typeof value.tools.send_catalog_image !== 'boolean' || typeof value.tools.create_customer_order !== 'boolean' ||
       value.tools.request_human_handoff !== true) {
     throw new AgentConfigurationValidationError('La configuración de herramientas no es válida');
@@ -139,6 +148,7 @@ export function createAgentConfigurationStore(db: PrismaClient, defaults: () => 
             id: configurationId,
             version: 1,
             ...initial,
+            menuItems: initial.menuItems as unknown as Prisma.InputJsonValue,
             tools: initial.tools as unknown as Prisma.InputJsonObject,
           },
         });
@@ -150,6 +160,7 @@ export function createAgentConfigurationStore(db: PrismaClient, defaults: () => 
             instructions: created.instructions,
             knowledge: created.knowledge,
             menuImageUrl: created.menuImageUrl,
+            menuItems: initial.menuItems as unknown as Prisma.InputJsonValue,
             tools: initial.tools as unknown as Prisma.InputJsonObject,
             updatedBy: created.updatedBy,
           },
@@ -171,6 +182,7 @@ export function createAgentConfigurationStore(db: PrismaClient, defaults: () => 
         where: { id: configurationId, version: expectedVersion },
         data: {
           ...data,
+          menuItems: data.menuItems as unknown as Prisma.InputJsonValue,
           tools: data.tools as unknown as Prisma.InputJsonObject,
           version: nextVersion,
           updatedBy,
@@ -187,6 +199,7 @@ export function createAgentConfigurationStore(db: PrismaClient, defaults: () => 
           instructions: published.instructions,
           knowledge: published.knowledge,
           menuImageUrl: published.menuImageUrl,
+          menuItems: published.menuItems as Prisma.InputJsonValue,
           tools: published.tools as Prisma.InputJsonObject,
           updatedBy,
         },
@@ -208,6 +221,7 @@ export function createAgentConfigurationStore(db: PrismaClient, defaults: () => 
           instructions: revision.instructions,
           knowledge: revision.knowledge,
           menuImageUrl: revision.menuImageUrl,
+          menuItems: menuFromJson(revision.menuItems) as unknown as Prisma.InputJsonValue,
           tools: revision.tools as Prisma.InputJsonObject,
           version: expectedVersion + 1,
           updatedBy,
@@ -224,6 +238,7 @@ export function createAgentConfigurationStore(db: PrismaClient, defaults: () => 
           instructions: restored.instructions,
           knowledge: restored.knowledge,
           menuImageUrl: restored.menuImageUrl,
+          menuItems: restored.menuItems as Prisma.InputJsonValue,
           tools: restored.tools as Prisma.InputJsonObject,
           updatedBy,
         },

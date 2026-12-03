@@ -12,6 +12,7 @@ import { createMessageRepository } from './modules/conversations/prisma-message-
 import { buildApp } from './app.ts';
 import { createStaffAuthService } from './modules/auth/staff-auth.ts';
 import { createAgentConfigurationStore, defaultAgentToolSettings, loadLegacyAgentKnowledge } from './modules/agent/agent-configuration.ts';
+import { defaultAgentMenu } from './modules/agent/agent-menu.ts';
 
 const {
   META_WEBHOOK_VERIFY_TOKEN: verifyToken,
@@ -56,6 +57,7 @@ const agentConfiguration = createAgentConfigurationStore(db, async () => ({
   instructions: '',
   knowledge: await loadLegacyAgentKnowledge(),
   menuImageUrl: agentMenuImageUrl || null,
+  menuItems: defaultAgentMenu,
   tools: defaultAgentToolSettings,
 }));
 const pushDevices = createPushDeviceDirectory(db);
