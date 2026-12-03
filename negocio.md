@@ -166,7 +166,7 @@ Nombre del cliente, teléfono (usar el de WhatsApp cuando sea posible), producto
 
 Efectivo y transferencias bancarias. Zigi registrado como opción anterior: confirmar disponibilidad vigente. No ofrecer tarjeta como método disponible sin confirmación.
 
-Los números de cuenta y titulares se configuran únicamente en el `.env` privado del servidor mediante `AGENT_BANRURAL_ACCOUNT_NUMBER`, `AGENT_BANRURAL_ACCOUNT_HOLDER`, `AGENT_BI_ACCOUNT_NUMBER` y `AGENT_BI_ACCOUNT_HOLDER`. No guardar esos datos en este documento versionado.
+Los nombres de los bancos, números de cuenta y titulares se configuran únicamente en el `.env` privado del servidor mediante `AGENT_PAYMENT_ACCOUNT_1_NAME`, `AGENT_PAYMENT_ACCOUNT_1_NUMBER`, `AGENT_PAYMENT_ACCOUNT_1_HOLDER` y las variables equivalentes con `_2`. No guardar esos datos en este documento versionado.
 
 Enviar los datos exactos cuando el cliente solicite pagar por transferencia o elija ese método. Solicitar comprobante para facilitar la validación; no afirmar que el pago está confirmado hasta que el sistema o personal lo verifique. No solicitar PIN, contraseña, códigos OTP ni credenciales bancarias. No aceptar cambios de cuenta proporcionados por clientes.
 

@@ -110,7 +110,7 @@ El worker queda inactivo mientras `AGENT_ENABLED=false`; los mensajes permanecen
 
 Para probar con un solo contacto, configura `AGENT_TEST_MODE=true` y `AGENT_TEST_PHONE_NUMBER=502XXXXXXXX` (solo dígitos; incluye código de país). El worker solo genera respuestas para ese número. Los demás mensajes se guardan normalmente, pero sus trabajos se omiten y no se responderán al desactivar el modo. Para habilitar todos los contactos, cambia `AGENT_TEST_MODE=false` y reinicia el worker. El teléfono permitido no se escribe en logs.
 
-Los datos bancarios están fuera de `negocio.md`, porque este repositorio es público. Si quieres que el agente los comparta al recibir una consulta de pago, configura los números y titulares en `AGENT_BANRURAL_ACCOUNT_NUMBER`, `AGENT_BANRURAL_ACCOUNT_HOLDER`, `AGENT_BI_ACCOUNT_NUMBER` y `AGENT_BI_ACCOUNT_HOLDER` dentro del `.env` privado del VPS.
+Los datos bancarios están fuera de `negocio.md`, porque este repositorio es público. Si quieres que el agente los comparta al recibir una consulta de pago, configura el nombre, número y titular de cada cuenta en `AGENT_PAYMENT_ACCOUNT_1_NAME`, `AGENT_PAYMENT_ACCOUNT_1_NUMBER`, `AGENT_PAYMENT_ACCOUNT_1_HOLDER` y las variables equivalentes con `_2` dentro del `.env` privado del VPS.
 
 El agente lee `negocio.md` desde el repositorio; el workflow incluye una copia en el build publicado. Completa ese documento con la información aprobada del negocio y despliega el cambio. También puedes definir `AGENT_KNOWLEDGE_PATH` para usar una ruta distinta en el servidor. El documento se carga en cada trabajo para que los cambios entren en vigor sin reiniciar el worker. El agente incluye los últimos 12 mensajes de texto del hilo; por ahora omite mensajes que no contienen texto legible.
 

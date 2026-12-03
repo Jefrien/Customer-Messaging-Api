@@ -17,10 +17,12 @@ const {
   AGENT_MODEL: agentModel = 'gpt-6-luna',
   AGENT_TEST_MODE: agentTestMode = 'false',
   AGENT_TEST_PHONE_NUMBER: agentTestPhoneNumber,
-  AGENT_BANRURAL_ACCOUNT_NUMBER: banruralAccountNumber,
-  AGENT_BANRURAL_ACCOUNT_HOLDER: banruralAccountHolder,
-  AGENT_BI_ACCOUNT_NUMBER: biAccountNumber,
-  AGENT_BI_ACCOUNT_HOLDER: biAccountHolder,
+  AGENT_PAYMENT_ACCOUNT_1_NAME: paymentAccount1Name,
+  AGENT_PAYMENT_ACCOUNT_1_NUMBER: paymentAccount1Number,
+  AGENT_PAYMENT_ACCOUNT_1_HOLDER: paymentAccount1Holder,
+  AGENT_PAYMENT_ACCOUNT_2_NAME: paymentAccount2Name,
+  AGENT_PAYMENT_ACCOUNT_2_NUMBER: paymentAccount2Number,
+  AGENT_PAYMENT_ACCOUNT_2_HOLDER: paymentAccount2Holder,
   AGENT_WORKER_CONCURRENCY = '5',
 } = process.env;
 if (!databaseUrl) {
@@ -51,8 +53,8 @@ if (agentEnabled === 'true' && !metaAccessToken) {
 const db = createPrismaClient(databaseUrl);
 const redis = redisUrl ? createRedisWorkerSignal(redisUrl) : undefined;
 const paymentDetails = [
-  banruralAccountNumber && banruralAccountHolder && `Banrural, cuenta de ahorro en quetzales: ${banruralAccountNumber}; titular: ${banruralAccountHolder}.`,
-  biAccountNumber && biAccountHolder && `Banco Industrial, cuenta monetaria en quetzales: ${biAccountNumber}; titular: ${biAccountHolder}.`,
+  paymentAccount1Name && paymentAccount1Number && paymentAccount1Holder && `${paymentAccount1Name}: cuenta ${paymentAccount1Number}; titular: ${paymentAccount1Holder}.`,
+  paymentAccount2Name && paymentAccount2Number && paymentAccount2Holder && `${paymentAccount2Name}: cuenta ${paymentAccount2Number}; titular: ${paymentAccount2Holder}.`,
 ].filter((detail): detail is string => Boolean(detail)).join('\n');
 const sendAgentReply = metaAccessToken
   ? createAgentReplySender(createAgentReplyRepository(db), createWhatsAppTextSender(metaAccessToken))
