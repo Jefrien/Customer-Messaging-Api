@@ -2,12 +2,14 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyPluginAsync } from 'fastify';
 import type { createConversationAgentControl } from '../agent/conversation-agent-control.ts';
 import type { ConversationAgentControl } from '../agent/conversation-agent-control.ts';
+import type { createStaffAuthService } from '../auth/staff-auth.ts';
 import type { createConversationSender } from './send-conversation-message.ts';
 import type { ConversationMessage, ConversationReader } from './conversation-reader.ts';
 import { conversationId, encodeOpaque, parseConversationId, parseListCursor, parseRowId } from './conversation-pagination.ts';
 
 export interface ConversationRoutesOptions {
   token?: string;
+  auth?: ReturnType<typeof createStaffAuthService>;
   reader: ConversationReader;
   agentControl?: ReturnType<typeof createConversationAgentControl>;
   send?: ReturnType<typeof createConversationSender>;
@@ -50,19 +52,86 @@ function digest(value: string) {
   return createHash('sha256').update(value).digest();
 }
 
-export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> = async (app, { token, reader, send, markRead, agentControl }) => {
+export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> = async (app, { token, auth, reader, send, markRead, agentControl }) => {
   const expected = token ? digest(token) : undefined;
+  const failedLogins = new Map<string, { count: number; resetAt: number }>();
 
   app.addHook('onRequest', async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
-    if (!expected) {
+    if (request.routeOptions.url === '/auth/login') return;
+    if (!expected && !auth) {
       return reply.code(503).send({ message: 'Conversation access is not configured' });
     }
 
     const match = /^Bearer ([^\s,]+)$/i.exec(request.headers.authorization ?? '');
-    if (!match || !timingSafeEqual(digest(match[1]), expected)) {
+    const legacyTokenMatches = Boolean(match && expected && timingSafeEqual(digest(match[1]), expected));
+    const staffUser = !legacyTokenMatches && match && auth ? await auth.authenticate(match[1]) : undefined;
+    if (!legacyTokenMatches && !staffUser) {
       return reply.header('WWW-Authenticate', 'Bearer').code(401).send({ message: 'Unauthorized' });
     }
+  });
+
+  app.post<{ Body: { email: string; password: string } }>(
+    '/auth/login',
+    {
+      async preValidation(request, reply) {
+        if (typeof request.body?.email !== 'string' || typeof request.body?.password !== 'string') {
+          return reply.code(400).send({ message: 'Email and password are required' });
+        }
+      },
+      schema: {
+        body: {
+          type: 'object',
+          required: ['email', 'password'],
+          properties: {
+            email: { type: 'string', minLength: 3, maxLength: 254 },
+            password: { type: 'string', minLength: 1, maxLength: 128 },
+          },
+          additionalProperties: false,
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!auth) return reply.code(503).send({ message: 'Staff login is not configured' });
+      const now = Date.now();
+      if (failedLogins.size > 512) {
+        for (const [ip, value] of failedLogins) {
+          if (value.resetAt <= now) failedLogins.delete(ip);
+        }
+      }
+      const bucket = failedLogins.get(request.ip);
+      if (bucket && bucket.resetAt > now && bucket.count >= 5) {
+        reply.header('Retry-After', Math.ceil((bucket.resetAt - now) / 1_000));
+        return reply.code(429).send({ message: 'Too many login attempts' });
+      }
+
+      const session = await auth.login(request.body.email, request.body.password);
+      if (!session) {
+        const current = bucket && bucket.resetAt > now ? bucket : { count: 0, resetAt: now + 60_000 };
+        current.count += 1;
+        failedLogins.set(request.ip, current);
+        return reply.header('WWW-Authenticate', 'Bearer').code(401).send({ message: 'Invalid email or password' });
+      }
+
+      failedLogins.delete(request.ip);
+      return session;
+    },
+  );
+
+  app.get('/auth/me', async (request, reply) => {
+    const match = /^Bearer ([^\s,]+)$/i.exec(request.headers.authorization ?? '');
+    const user = match && auth ? await auth.authenticate(match[1]) : undefined;
+    if (!user) return reply.code(401).send({ message: 'A staff session is required' });
+    return user;
+  });
+
+  app.post('/auth/logout', async (request, reply) => {
+    const match = /^Bearer ([^\s,]+)$/i.exec(request.headers.authorization ?? '');
+    if (!match || !auth || !await auth.authenticate(match[1])) {
+      return reply.code(401).send({ message: 'A staff session is required' });
+    }
+    await auth.logout(match[1]);
+    return reply.code(204).send();
   });
 
   app.get<{ Querystring: PageQuery }>('/conversations', { schema: { querystring } }, async (request, reply) => {
@@ -76,13 +145,15 @@ export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> =
     const snapshot = page?.snapshot ?? await reader.latestRowId();
     const rows = await reader.list({ snapshot, before: page?.before, limit: size + 1 });
     const items = rows.slice(0, size);
+    const agentStates = agentControl ? await agentControl.list(items.map((item) => item.identity)) : [];
     return {
-      items: items.map(({ identity, latestMessage, ...peer }) => ({
+      items: items.map(({ identity, latestMessage, ...peer }, index) => ({
         id: conversationId(identity),
         accountId: identity.accountId,
         phoneNumberId: identity.phoneNumberId,
         ...peer,
         latestMessage: serializeMessage(latestMessage),
+        agentStatus: agentControl ? serializeAgentControl(agentStates[index] ?? { pausedAt: null, resumedAt: null }) : null,
       })),
       nextCursor: rows.length > size
         ? encodeOpaque([String(snapshot), String(items[size - 1].latestMessage.rowId)])
@@ -236,6 +307,21 @@ export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> =
       return serializeAgentControl(control);
     },
   });
+
+  app.post<{ Params: { id: string } }>(
+    '/conversations/:id/agent/pause',
+    { schema: { params: conversationParams } },
+    async (request, reply) => {
+      if (!agentControl) {
+        return reply.code(503).send({ message: 'Conversation agent control is not configured' });
+      }
+      const identity = parseConversationId(request.params.id);
+      if (!identity) return reply.code(404).send({ message: 'Conversation not found' });
+      const control = await agentControl.pause(identity);
+      if (!control) return reply.code(404).send({ message: 'Conversation not found' });
+      return serializeAgentControl(control);
+    },
+  );
 
   app.post<{ Params: { id: string } }>(
     '/conversations/:id/agent/context/reset',
