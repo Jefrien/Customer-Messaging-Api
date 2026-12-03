@@ -48,7 +48,7 @@ export async function runAgentWorker(options: AgentWorkerOptions) {
     let succeeded = false;
     let processingError: unknown;
     try {
-      const text = await agent.onIncomingMessage(job.message, controller.signal, job.id);
+      const text = await agent.onIncomingMessage(job.message, controller.signal, job);
       if (text !== undefined) {
         if (!reply) {
           throw new Error('Agent reply sending is not configured');

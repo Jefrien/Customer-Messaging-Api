@@ -1,4 +1,12 @@
-import type { SendText } from '../conversations/send-conversation-message.ts';
+import type { ConversationIdentity } from '../conversations/conversation-reader.ts';
+import type { SendText, SendTextResult } from '../conversations/send-conversation-message.ts';
+
+export type SendImage = (
+  identity: ConversationIdentity,
+  imageUrl: string,
+  caption: string,
+  signal: AbortSignal,
+) => Promise<SendTextResult>;
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -40,6 +48,48 @@ export function createWhatsAppTextSender(accessToken: string, request: typeof fe
         if (response.status >= 500) {
           return { kind: 'unknown' };
         }
+        const providerCode = isObject(body) && isObject(body.error) && typeof body.error.code === 'number'
+          ? body.error.code
+          : undefined;
+        return { kind: 'rejected', providerCode };
+      }
+
+      const message: unknown = isObject(body) && Array.isArray(body.messages) ? body.messages[0] : undefined;
+      if (isObject(message) && typeof message.id === 'string' && message.id.startsWith('wamid.') && message.id.length <= 512) {
+        return { kind: 'accepted', wamid: message.id };
+      }
+    } catch {
+      // A timeout or connection failure can occur after Meta accepted the request.
+    }
+
+    return { kind: 'unknown' };
+  };
+}
+
+export function createWhatsAppImageSender(accessToken: string, request: typeof fetch = fetch): SendImage {
+  return async ({ phoneNumberId, peer }, imageUrl, caption, signal) => {
+    let usesHttps = false;
+    try {
+      usesHttps = new URL(imageUrl).protocol === 'https:';
+    } catch {
+      return { kind: 'rejected' };
+    }
+    if (!/^\d+$/.test(phoneNumberId) || !usesHttps) {
+      return { kind: 'rejected' };
+    }
+
+    const recipient = peer.kind === 'bsuid' ? { recipient: peer.value } : { to: peer.value };
+    try {
+      const response = await postMessage(request, accessToken, phoneNumberId, {
+        recipient_type: 'individual',
+        ...recipient,
+        type: 'image',
+        image: { link: imageUrl, caption },
+      }, signal);
+
+      const body: unknown = await response.json().catch(() => undefined);
+      if (!response.ok) {
+        if (response.status >= 500) return { kind: 'unknown' };
         const providerCode = isObject(body) && isObject(body.error) && typeof body.error.code === 'number'
           ? body.error.code
           : undefined;

@@ -114,7 +114,11 @@ Los datos bancarios están fuera de `negocio.md`, porque este repositorio es pú
 
 El agente lee `negocio.md` desde el repositorio; el workflow incluye una copia en el build publicado. Completa ese documento con la información aprobada del negocio y despliega el cambio. También puedes definir `AGENT_KNOWLEDGE_PATH` para usar una ruta distinta en el servidor. El documento se carga en cada trabajo para que los cambios entren en vigor sin reiniciar el worker. El agente incluye los últimos 12 mensajes de texto del hilo; por ahora omite mensajes que no contienen texto legible.
 
-El documento describe capacidades futuras como envío de imágenes, consulta de inventario y agenda, pedidos, pagos, puntos y transferencia automática. Esas herramientas aún no están conectadas: el agente solo responde por texto y debe pedir confirmación de un operador para esas acciones.
+El agente tiene una herramienta para enviar la imagen oficial del menú cuando le preguntan por el catálogo, precios o tamaños de pasteles. Usa la URL pública de `negocio.md` (editable con `AGENT_MENU_IMAGE_URL`), registra el WAMID en el historial y evita repetir el menú durante 24 horas. Si el cliente pide expresamente reenviarlo, puede volver a enviarlo. Los registros de ejecución evitan repetir un envío cuyo resultado quedó incierto.
+
+El envío usa un mensaje `image` con un enlace HTTPS público. Meta confirma la aceptación con un WAMID; los webhooks de estado confirman después la entrega. [Referencia de mensajes de imagen](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/image-messages).
+
+Las otras capacidades del documento —consulta de inventario, agenda y promociones, creación de pedidos, verificación de pagos, puntos y transferencia automática— aún no tienen herramientas conectadas. El agente debe pedir confirmación de un operador para esas acciones.
 
 Las reglas generales están en el código y la información comercial editable está en Markdown. No agregues credenciales ni datos privados de clientes al documento. El agente debe preguntar o derivar a un operador cuando falte información; los controles de pausa y reserva evitan enviar respuestas automáticas después de que el operador tomó el hilo. Los reintentos usan espera exponencial y un trabajo fallido queda registrado en MySQL tras agotar sus intentos.
 
@@ -138,7 +142,7 @@ Los próximos deploys reinician ambos procesos si el worker ya está registrado.
 
 ### Envíos del agente
 
-El workflow aplica la migración `20261203003000_agent_reply_guard` al desplegar.
+El workflow aplica `20261203003000_agent_reply_guard` y `20261203020000_agent_tool_executions` al desplegar. La segunda migración registra reservas y resultados de las herramientas del agente para evitar reenvíos inciertos.
 
 Antes de llamar a Meta, el worker verifica que aún posee el trabajo y busca respuestas humanas más recientes en el mismo hilo. La comprobación cubre los ecos de WhatsApp Business y los envíos del CRM. Si encuentra una respuesta, guarda `SUPPRESSED`. Si el operador responde después de la reserva, o su webhook aún no se ha guardado, la llamada a Meta ya puede estar en curso.
 

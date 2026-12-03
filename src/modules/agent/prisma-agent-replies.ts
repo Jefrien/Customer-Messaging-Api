@@ -44,6 +44,7 @@ export function createAgentReplyRepository(db: PrismaClient) {
             ...newer,
             origin: { in: ['WHATSAPP_BUSINESS_APP', 'CLOUD_API'] },
             agentReply: { is: null },
+            agentToolExecution: { is: null },
           },
           select: { rowId: true },
         });

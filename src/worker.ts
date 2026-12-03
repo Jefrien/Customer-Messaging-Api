@@ -5,8 +5,9 @@ import { runAgentWorker } from './modules/agent/agent-worker.ts';
 import { createOpenAIAgent } from './modules/agent/openai-agent.ts';
 import { createAgentReplyRepository } from './modules/agent/prisma-agent-replies.ts';
 import { createAgentReplySender } from './modules/agent/send-agent-reply.ts';
-import { createWhatsAppTextSender } from './modules/whatsapp/cloud-api.ts';
+import { createWhatsAppImageSender, createWhatsAppTextSender } from './modules/whatsapp/cloud-api.ts';
 import { createAgentQueue } from './modules/agent/prisma-agent-queue.ts';
+import { createCatalogImageSender } from './modules/agent/send-catalog-image.ts';
 
 const {
   DATABASE_URL: databaseUrl,
@@ -23,6 +24,7 @@ const {
   AGENT_PAYMENT_ACCOUNT_2_NAME: paymentAccount2Name,
   AGENT_PAYMENT_ACCOUNT_2_NUMBER: paymentAccount2Number,
   AGENT_PAYMENT_ACCOUNT_2_HOLDER: paymentAccount2Holder,
+  AGENT_MENU_IMAGE_URL = 'https://dulcetentaciongt.com/wp-content/uploads/2026/08/Menus-Nuevos.png',
   AGENT_WORKER_CONCURRENCY = '5',
 } = process.env;
 if (!databaseUrl) {
@@ -59,6 +61,9 @@ const paymentDetails = [
 const sendAgentReply = metaAccessToken
   ? createAgentReplySender(createAgentReplyRepository(db), createWhatsAppTextSender(metaAccessToken))
   : undefined;
+const sendCatalogImage = metaAccessToken
+  ? createCatalogImageSender(db, createWhatsAppImageSender(metaAccessToken), AGENT_MENU_IMAGE_URL)
+  : undefined;
 const shutdown = new AbortController();
 process.once('SIGINT', () => shutdown.abort());
 process.once('SIGTERM', () => shutdown.abort());
@@ -72,7 +77,7 @@ try {
     console.info('Agent response scope', { testMode: agentTestMode === 'true', testPhoneConfigured: Boolean(testPhoneNumber) });
     await runAgentWorker({
       queue: createAgentQueue(db, ignoreMessagesBefore, testPhoneNumber),
-      agent: createOpenAIAgent({ apiKey: openAiApiKey!, db, model: agentModel, paymentDetails }),
+      agent: createOpenAIAgent({ apiKey: openAiApiKey!, db, model: agentModel, paymentDetails, sendCatalogImage }),
       concurrency,
       signal: shutdown.signal,
       waitForWork: redis?.wait,

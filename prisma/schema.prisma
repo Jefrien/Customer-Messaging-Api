@@ -31,6 +31,7 @@ model WhatsAppMessage {
 
   agentJob         AgentJob?
   agentReply       AgentReply?
+  agentToolExecution AgentToolExecution?
 
   @@unique([accountId, phoneNumberId, wamid], map: "wa_message_identity")
   @@index([accountId, phoneNumberId, peerUserId, sentAt], map: "wa_message_peer")
@@ -87,9 +88,35 @@ model AgentJob {
   finishedAt   DateTime?
   failedAt     DateTime?
   reply        AgentReply?
+  toolExecutions AgentToolExecution[]
 
   @@index([finishedAt, availableAt, messageRowId], map: "agent_job_ready")
   @@index([threadKey, finishedAt, messageRowId], map: "agent_job_thread")
+}
+
+enum AgentToolExecutionState {
+  SENDING
+  ACCEPTED
+  REJECTED
+  UNKNOWN
+  SUPPRESSED
+}
+
+model AgentToolExecution {
+  jobId         BigInt
+  job           AgentJob                  @relation(fields: [jobId], references: [messageRowId], onDelete: Cascade)
+  action        String                    @db.VarChar(64)
+  threadKey     String                    @db.Char(64)
+  state         AgentToolExecutionState
+  providerWamid String?                   @db.VarChar(512)
+  providerCode  Int?
+  outgoingRowId BigInt?                   @unique
+  outgoing      WhatsAppMessage?          @relation(fields: [outgoingRowId], references: [rowId], onDelete: SetNull)
+  createdAt     DateTime                  @default(now())
+  updatedAt     DateTime                  @updatedAt
+
+  @@id([jobId, action])
+  @@index([threadKey, action, state, createdAt], map: "agent_tool_recent")
 }
 
 enum AgentReplyState {

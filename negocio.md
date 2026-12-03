@@ -21,7 +21,7 @@ URL de la imagen oficial:
 
 https://dulcetentaciongt.com/wp-content/uploads/2026/08/Menus-Nuevos.png
 
-Cuando el cliente solicite menú, precios de pasteles, tamaños o catálogo de pasteles, enviar primero la imagen mediante la herramienta de envío multimedia de WhatsApp. No limitarse a enviar el enlace como texto. Después responder la consulta concreta, sin copiar todo el catálogo innecesariamente. Si ya se envió la imagen durante las últimas 24 horas, no repetirla salvo petición expresa. Si falla el envío, proporcionar el enlace o transferir a un humano según las capacidades disponibles. No afirmar que se envió si la operación falló.
+Cuando el cliente solicite menú, precios de pasteles, tamaños o catálogo de pasteles, usa primero la herramienta disponible para enviar la imagen oficial por WhatsApp. No limitarse a enviar el enlace como texto. Después responde la consulta concreta, sin copiar todo el catálogo innecesariamente. Si el agente ya envió el menú durante las últimas 24 horas, no repetirlo salvo petición expresa. Si falla el envío, proporciona el enlace o indica que un operador debe ayudar. No afirmes que se envió si la herramienta no confirma la aceptación de Meta.
 
 El catálogo textual complementa la imagen; ambos son válidos. El pastel de dos porciones y los cuadrados pequeños también se ofrecen. Si hay una discrepancia real entre fuentes para el mismo producto y tamaño, consultar el sistema o al personal antes de cotizar. No inventar equivalencias entre tamaños.
 
@@ -204,7 +204,7 @@ Las siguientes capacidades son contratos funcionales sugeridos para Codex, no no
 
 | Capacidad | Comportamiento |
 |---|---|
-| Enviar multimedia | Enviar la imagen oficial como imagen de WhatsApp y comprobar resultado |
+| Enviar imagen del menú | Herramienta disponible: enviar la imagen oficial y comprobar resultado |
 | Consultar catálogo | Obtener precio, variante y estado actual |
 | Consultar inventario | Validar existencia de productos individuales |
 | Consultar agenda | Validar capacidad de producción, fecha y hora |
