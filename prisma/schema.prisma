@@ -305,6 +305,13 @@ model AgentConfigurationRevision {
   @@index([configId, createdAt], map: "agent_config_revision_date")
 }
 
+model AgentRuntimeSettings {
+  id              String   @id @default("primary") @db.VarChar(32)
+  testModeEnabled Boolean  @default(false)
+  testPhoneNumber String?  @db.VarChar(15)
+  updatedAt       DateTime @updatedAt
+}
+
 enum PushDevicePlatform {
   ANDROID
   IOS

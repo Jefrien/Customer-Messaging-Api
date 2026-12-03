@@ -30,7 +30,7 @@ interface DiscardedAgentJob {
   reason: 'attempts-exhausted' | 'invalid-payload';
 }
 
-export function createAgentQueue(db: PrismaClient, ignoreMessagesBefore?: Date, testPhoneNumber?: string) {
+export function createAgentQueue(db: PrismaClient, ignoreMessagesBefore?: Date) {
   return {
     claim: (): Promise<ClaimedAgentJob | DiscardedAgentJob | SkippedAgentJob | undefined> => db.$transaction(async (tx) => {
       const [next] = await tx.$queryRaw<{
@@ -64,7 +64,9 @@ export function createAgentQueue(db: PrismaClient, ignoreMessagesBefore?: Date, 
         return { kind: 'skipped', id: next.messageRowId, reason: 'before-agent-start' };
       }
 
-      if (testPhoneNumber && next.peerPhone?.replace(/\D/g, '') !== testPhoneNumber) {
+      const runtimeSettings = await tx.agentRuntimeSettings.findUnique({ where: { id: 'primary' } });
+      const testPhoneNumber = runtimeSettings?.testModeEnabled ? runtimeSettings.testPhoneNumber : null;
+      if (runtimeSettings?.testModeEnabled && (!testPhoneNumber || next.peerPhone?.replace(/\D/g, '') !== testPhoneNumber)) {
         await tx.agentJob.update({ where, data: { finishedAt: new Date(), leaseToken: null } });
         return { kind: 'skipped', id: next.messageRowId, reason: 'test-mode-phone-mismatch' };
       }

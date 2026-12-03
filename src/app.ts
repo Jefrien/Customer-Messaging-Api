@@ -61,7 +61,7 @@ export function buildApp(options: WhatsAppOptions, logger = false, conversations
   if (admin) {
     app.register(ordersRoutes, { db: admin.db, auth: admin.auth });
     app.register(notificationsRoutes, { devices: admin.devices, auth: admin.auth });
-    app.register(agentConfigurationRoutes, { auth: admin.auth, configuration: admin.agentConfiguration });
+    app.register(agentConfigurationRoutes, { auth: admin.auth, configuration: admin.agentConfiguration, db: admin.db });
     app.register(agentAdminRoutes, { auth: admin.auth, configuration: admin.agentConfiguration, reader: conversations?.reader });
   }
   return app;

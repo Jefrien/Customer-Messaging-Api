@@ -240,6 +240,8 @@ export function App() {
   const [openAiKeyConfigured, setOpenAiKeyConfigured] = useState(false);
   const [openAiKeySavedInDashboard, setOpenAiKeySavedInDashboard] = useState(false);
   const [savingOpenAiKey, setSavingOpenAiKey] = useState(false);
+  const [agentTestMode, setAgentTestMode] = useState({ enabled: false, phoneNumber: '' });
+  const [savingAgentTestMode, setSavingAgentTestMode] = useState(false);
   const [adminMessages, setAdminMessages] = useState<AdminAssistantMessage[]>([]);
   const [adminMessageDraft, setAdminMessageDraft] = useState('');
   const [adminAssistantBusy, setAdminAssistantBusy] = useState(false);
@@ -427,6 +429,11 @@ export function App() {
     adminChatOwner.current = user.id;
   }, [user]);
   useEffect(() => {
+    if (!user || page !== 'settings') return;
+    void api.agentTestMode().then(setAgentTestMode)
+      .catch((reason) => setError(reason instanceof Error ? reason.message : 'No se pudo cargar el modo de prueba'));
+  }, [page, user]);
+  useEffect(() => {
     if (!user || adminChatOwner.current !== user.id) return;
     if (skipAdminChatPersist.current) { skipAdminChatPersist.current = false; return; }
     try {
@@ -559,6 +566,18 @@ export function App() {
       setNotice(status.configured ? 'Se quitó la clave guardada; sigue activa la clave del servidor.' : 'Se quitó la API key.');
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo quitar la API key'); }
     finally { setSavingOpenAiKey(false); }
+  }
+
+  async function saveAgentTestMode(event: FormEvent) {
+    event.preventDefault();
+    if (savingAgentTestMode) return;
+    setSavingAgentTestMode(true);
+    try {
+      const saved = await api.saveAgentTestMode(agentTestMode);
+      setAgentTestMode(saved);
+      setNotice(saved.enabled ? 'Modo de prueba activado para el número configurado.' : 'Modo de prueba desactivado. El agente puede atender todos los números.');
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo guardar el modo de prueba'); }
+    finally { setSavingAgentTestMode(false); }
   }
 
   async function sendAdminAssistantMessage(event: FormEvent) {
@@ -842,8 +861,11 @@ export function App() {
     </section>}
 
     {page === 'settings' && <section className="page-workspace admin-settings-page">
-      <header className="page-heading"><div><span className="eyebrow">ADMINISTRACIÓN SEGURA</span><h1>Ajustes</h1><p>Configura OpenAI. El asistente de administración está disponible desde cualquier sección.</p></div>{configuration && <div className="version-badge"><span>CONFIGURACIÓN</span><b>v{configuration.version}</b></div>}</header>
+      <header className="page-heading"><div><span className="eyebrow">ADMINISTRACIÓN SEGURA</span><h1>Ajustes</h1><p>Configura OpenAI y el acceso de prueba del agente. El asistente está disponible desde cualquier sección.</p></div>{configuration && <div className="version-badge"><span>CONFIGURACIÓN</span><b>v{configuration.version}</b></div>}</header>
       {loadingConfiguration || !configuration || !configurationDraft ? <div className="page-loading">Cargando ajustes…</div> : <div className="admin-settings-layout">
+        <section className="settings-section openai-key-section"><div className="settings-section-title"><div className="settings-icon gold"><Bot size={17} /></div><div><h2>Modo de prueba del agente</h2><p>Limita las respuestas automáticas a un número mientras validas cambios.</p></div><span className={`key-status ${agentTestMode.enabled ? 'configured' : ''}`}><i />{agentTestMode.enabled ? 'Activo' : 'Inactivo'}</span></div>
+          <form className="openai-key-form" onSubmit={(event) => void saveAgentTestMode(event)}><label className="field-label">Número permitido<input type="tel" inputMode="tel" autoComplete="tel" maxLength={32} value={agentTestMode.phoneNumber} onChange={(event) => setAgentTestMode({ ...agentTestMode, phoneNumber: event.target.value })} placeholder="+502 1234 5678" /><small>Incluye el código de país. Los demás mensajes se guardan, pero el agente no les responde.</small></label><div className="tool-toggle"><span><b>Restringir el agente a este número</b><small>Se aplica inmediatamente, sin reiniciar API ni worker.</small></span><button type="button" className={`switch ${agentTestMode.enabled ? 'on' : ''}`} role="switch" aria-checked={agentTestMode.enabled} onClick={() => setAgentTestMode({ ...agentTestMode, enabled: !agentTestMode.enabled })}><i /></button></div><button className="primary-button" disabled={savingAgentTestMode}>{savingAgentTestMode ? 'Guardando…' : 'Guardar modo de prueba'}<Check size={15} /></button></form>
+        </section>
         <section className="settings-section openai-key-section"><div className="settings-section-title"><div className="settings-icon violet"><ShieldCheck size={17} /></div><div><h2>OpenAI API key</h2><p>La clave se cifra en el servidor y nunca vuelve a mostrarse.</p></div><span className={`key-status ${openAiKeyConfigured ? 'configured' : ''}`}><i />{openAiKeyConfigured ? 'Configurada' : 'Falta configurar'}</span></div>
           <form className="openai-key-form" onSubmit={(event) => void saveOpenAiKey(event)}><label className="field-label">{openAiKeySavedInDashboard ? 'Pega una nueva clave para reemplazarla' : 'API key'}<input type="password" autoComplete="new-password" value={openAiKey} onChange={(event) => setOpenAiKey(event.target.value)} placeholder={openAiKeySavedInDashboard ? 'Clave guardada · no visible' : 'sk-…'} /></label><button className="primary-button" disabled={savingOpenAiKey || !openAiKey.trim()}>{savingOpenAiKey ? 'Guardando…' : openAiKeySavedInDashboard ? 'Reemplazar clave' : 'Guardar clave'}<Check size={15} /></button>{openAiKeySavedInDashboard && <button type="button" className="secondary-button remove-key-button" disabled={savingOpenAiKey} onClick={() => void clearOpenAiKey()}>Quitar clave guardada</button>}</form>
           <p className="key-security-note">El worker toma los cambios sin reiniciarse. Para cifrar la clave, configura una vez <code>AGENT_SECRETS_ENCRYPTION_KEY</code> en el `.env` del servidor usando un valor aleatorio de 64 caracteres hexadecimales.</p>

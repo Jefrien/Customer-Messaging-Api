@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify';
+import type { PrismaClient } from '../../generated/prisma/client.ts';
 import type { createStaffAuthService } from '../auth/staff-auth.ts';
 import type { AgentConfigurationStore } from './agent-configuration.ts';
 import { agentCustomToolsSchema, type AgentCustomTool } from './agent-tools.ts';
@@ -6,6 +7,7 @@ import { agentCustomToolsSchema, type AgentCustomTool } from './agent-tools.ts';
 interface ConfigurationRoutesOptions {
   auth: ReturnType<typeof createStaffAuthService>;
   configuration: AgentConfigurationStore;
+  db: PrismaClient;
 }
 
 interface ConfigurationBody {
@@ -87,7 +89,7 @@ function bearerToken(authorization: string | undefined) {
   return /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(authorization ?? '')?.[1];
 }
 
-export const agentConfigurationRoutes: FastifyPluginAsync<ConfigurationRoutesOptions> = async (app, { auth, configuration }) => {
+export const agentConfigurationRoutes: FastifyPluginAsync<ConfigurationRoutesOptions> = async (app, { auth, configuration, db }) => {
   app.addHook('onRequest', async (request, reply) => {
     const token = bearerToken(request.headers.authorization);
     if (!token || !await auth.authenticate(token)) {
@@ -99,6 +101,35 @@ export const agentConfigurationRoutes: FastifyPluginAsync<ConfigurationRoutesOpt
     current: await configuration.get(),
     history: await configuration.history(),
   }));
+
+  app.get('/admin/agent/test-mode', async () => {
+    const settings = await db.agentRuntimeSettings.findUnique({ where: { id: 'primary' } });
+    return { enabled: settings?.testModeEnabled ?? false, phoneNumber: settings?.testPhoneNumber ?? '' };
+  });
+
+  app.put<{ Body: { enabled: boolean; phoneNumber: string } }>('/admin/agent/test-mode', {
+    schema: {
+      body: {
+        type: 'object', required: ['enabled', 'phoneNumber'],
+        properties: { enabled: { type: 'boolean' }, phoneNumber: { type: 'string', maxLength: 32, pattern: '^[+0-9()\\s-]*$' } },
+        additionalProperties: false,
+      },
+    },
+  }, async (request, reply) => {
+    const phoneNumber = request.body.phoneNumber.replace(/\D/g, '');
+    if (phoneNumber && (phoneNumber.length < 8 || phoneNumber.length > 15)) {
+      return reply.code(400).send({ message: 'El número de prueba debe tener entre 8 y 15 dígitos, incluido el código de país.' });
+    }
+    if (request.body.enabled && !phoneNumber) {
+      return reply.code(400).send({ message: 'Agrega un número válido antes de activar el modo de prueba.' });
+    }
+    const settings = await db.agentRuntimeSettings.upsert({
+      where: { id: 'primary' },
+      create: { id: 'primary', testModeEnabled: request.body.enabled, testPhoneNumber: phoneNumber || null },
+      update: { testModeEnabled: request.body.enabled, testPhoneNumber: phoneNumber || null },
+    });
+    return { enabled: settings.testModeEnabled, phoneNumber: settings.testPhoneNumber ?? '' };
+  });
 
   app.put<{ Body: ConfigurationBody }>(
     '/admin/agent/config',

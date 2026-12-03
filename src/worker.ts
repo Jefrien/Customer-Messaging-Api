@@ -25,8 +25,6 @@ const {
   OPENAI_API_KEY: openAiApiKey,
   AGENT_ENABLED: agentEnabled = 'false',
   AGENT_MODEL: agentModel = 'gpt-6-luna',
-  AGENT_TEST_MODE: agentTestMode = 'false',
-  AGENT_TEST_PHONE_NUMBER: agentTestPhoneNumber,
   AGENT_PAYMENT_ACCOUNT_1_NAME: paymentAccount1Name,
   AGENT_PAYMENT_ACCOUNT_1_NUMBER: paymentAccount1Number,
   AGENT_PAYMENT_ACCOUNT_1_HOLDER: paymentAccount1Holder,
@@ -49,18 +47,11 @@ if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 50) {
 if (agentEnabled !== 'true' && agentEnabled !== 'false') {
   throw new Error('AGENT_ENABLED must be true or false');
 }
-if (agentTestMode !== 'true' && agentTestMode !== 'false') {
-  throw new Error('AGENT_TEST_MODE must be true or false');
-}
 if (pushNotificationsEnabled !== 'true' && pushNotificationsEnabled !== 'false') {
   throw new Error('PUSH_NOTIFICATIONS_ENABLED must be true or false');
 }
 if (pushNotificationsEnabled === 'true' && !firebaseServiceAccountPath) {
   throw new Error('Set FIREBASE_SERVICE_ACCOUNT_PATH to enable push notifications');
-}
-const normalizedTestPhoneNumber = agentTestPhoneNumber?.replace(/\D/g, '');
-if (agentTestMode === 'true' && (!normalizedTestPhoneNumber || normalizedTestPhoneNumber.length < 8 || normalizedTestPhoneNumber.length > 15)) {
-  throw new Error('Set AGENT_TEST_PHONE_NUMBER to a valid phone number when AGENT_TEST_MODE=true');
 }
 if (agentEnabled === 'true' && !metaAccessToken) {
   throw new Error('Set META_ACCESS_TOKEN to enable agent replies');
@@ -128,11 +119,9 @@ try {
   if (agentEnabled === 'true') {
     console.info('Agent worker started', {
       concurrency,
-      testMode: agentTestMode === 'true',
-      testPhoneConfigured: Boolean(normalizedTestPhoneNumber),
     });
     agentTask = runAgentWorker({
-      queue: createAgentQueue(db, new Date(), agentTestMode === 'true' ? normalizedTestPhoneNumber : undefined),
+      queue: createAgentQueue(db, new Date()),
       agent: createOpenAIAgent({
         apiKey: openAiApiKey!, db, model: agentModel, paymentDetails, sendCatalogImage, sendCustomMessage: sendCloudText, sendCustomImage: sendCloudImage, configuration: agentConfiguration,
         onThinking: markIncomingReadAndType && (async (message) => {

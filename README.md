@@ -193,7 +193,7 @@ El worker es otro proceso Node.js del mismo proyecto. Procesa hasta cinco conver
 
 El worker queda inactivo mientras `AGENT_ENABLED=false`; los mensajes permanecen en cola y no se consumen. Para habilitar respuestas, configura `OPENAI_API_KEY`, `META_ACCESS_TOKEN` y `AGENT_ENABLED=true` en el `.env` del servidor. El modelo predeterminado es `gpt-6-luna` y se puede cambiar con `AGENT_MODEL`. Reinicia el worker después de cambiar esas variables.
 
-Para probar con un solo contacto, configura `AGENT_TEST_MODE=true` y `AGENT_TEST_PHONE_NUMBER=502XXXXXXXX` (solo dígitos; incluye código de país). El worker solo genera respuestas para ese número. Los demás mensajes se guardan normalmente, pero sus trabajos se omiten y no se responderán al desactivar el modo. Para habilitar todos los contactos, cambia `AGENT_TEST_MODE=false` y reinicia el worker. El teléfono permitido no se escribe en logs.
+Para probar con un solo contacto, abre **Ajustes → Modo de prueba**, activa el interruptor y guarda un número con código de país. El worker solo genera respuestas para ese número; los demás mensajes se guardan y sus trabajos se omiten. El cambio se aplica sin reiniciar procesos. Al desactivar el modo, todos los contactos vuelven a ser elegibles.
 
 Si quieres que el agente comparta datos bancarios cuando el cliente elija transferencia, configura el nombre, número y titular de cada cuenta en `AGENT_PAYMENT_ACCOUNT_1_NAME`, `AGENT_PAYMENT_ACCOUNT_1_NUMBER`, `AGENT_PAYMENT_ACCOUNT_1_HOLDER` y las variables equivalentes con `_2` dentro del `.env` privado del VPS.
 
@@ -223,7 +223,7 @@ pm2 save
 
 4. Una vez iniciado el worker, agrega `AGENT_QUEUE_ENABLED=true` al `.env` y ejecuta `pm2 restart customer-messaging-api`. Desde ese momento, la API encola los mensajes entrantes nuevos.
 5. Para activar las respuestas de IA, define `OPENAI_API_KEY` y `AGENT_ENABLED=true` en el `.env`, reinicia el worker y completa **Agente → Conocimiento** desde el dashboard. También debe estar configurado `META_ACCESS_TOKEN`. Los trabajos recibidos antes de iniciar el agente se omiten, para evitar respuestas atrasadas al activarlo.
-6. Mientras validas, usa `AGENT_TEST_MODE=true` y `AGENT_TEST_PHONE_NUMBER=502XXXXXXXX`. Los demás mensajes se guardan, pero sus trabajos de agente se marcan omitidos.
+6. Mientras validas, activa **Ajustes → Modo de prueba** y configura el número permitido. Los demás mensajes se guardan, pero sus trabajos de agente se marcan omitidos.
 
 Los próximos deploys reinician ambos procesos si el worker ya está registrado. Usa `pm2 logs customer-messaging-worker` para verificar la ejecución de trabajos nuevos.
 

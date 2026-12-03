@@ -99,6 +99,7 @@ export interface AgentConfigurationRevision {
   updatedBy: string | null;
   createdAt: string;
 }
+export interface AgentTestModeSettings { enabled: boolean; phoneNumber: string }
 export type AgentConfigurationInput = Pick<AgentConfiguration, 'model' | 'instructions' | 'operationalRules' | 'knowledge' | 'menuImageUrl' | 'menuItems' | 'menuCategories' | 'tools' | 'customTools'>;
 export interface AdminAssistantMessage { role: 'user' | 'assistant'; content: string }
 
@@ -152,6 +153,10 @@ export const api = {
   orders: (view: 'pending' | 'registered') => request<{ items: CustomerOrder[] }>(`/orders?view=${view}`),
   registerOrder: (id: string) => request<CustomerOrder>(`/orders/${encodeURIComponent(id)}/register`, { method: 'PATCH' }),
   agentConfiguration: () => request<{ current: AgentConfiguration; history: AgentConfigurationRevision[] }>('/admin/agent/config'),
+  agentTestMode: () => request<AgentTestModeSettings>('/admin/agent/test-mode'),
+  saveAgentTestMode: (settings: AgentTestModeSettings) => request<AgentTestModeSettings>('/admin/agent/test-mode', {
+    method: 'PUT', body: JSON.stringify(settings),
+  }),
   publishAgentConfiguration: (expectedVersion: number, input: AgentConfigurationInput) => request<{ current: AgentConfiguration; history: AgentConfigurationRevision[] }>('/admin/agent/config', {
     method: 'PUT', body: JSON.stringify({ expectedVersion, ...input }),
   }),
