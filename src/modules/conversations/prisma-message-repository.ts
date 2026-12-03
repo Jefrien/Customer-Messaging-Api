@@ -15,13 +15,13 @@ export function createMessageRepository(db: PrismaClient, agentQueue?: AgentQueu
       switch (event.kind) {
         case 'message': {
           const { id: wamid, timestamp: sentAt, ...data } = event.message;
-          const identity = agentQueue && resolveConversationIdentity(data);
+          const identity = resolveConversationIdentity(data);
           if (identity) {
             const incoming = data.origin === 'CUSTOMER';
             const queued = await db.$transaction(async (tx) => {
               const threadKey = await lockConversation(tx, identity);
               const control = incoming ? await readAgentControl(tx, threadKey) : null;
-              const queueMessage = incoming && !control?.pausedAt;
+              const queueMessage = Boolean(agentQueue && incoming && !control?.pausedAt);
               const { receivedAt } = await tx.whatsAppMessage.create({
                 data: { ...data, wamid, sentAt, agentJob: queueMessage ? { create: { threadKey } } : undefined },
                 select: { receivedAt: true },

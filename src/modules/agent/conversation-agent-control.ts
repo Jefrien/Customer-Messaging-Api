@@ -37,6 +37,17 @@ export function recordOperatorTakeover(
 
 export function createConversationAgentControl(db: PrismaClient) {
   return {
+    async list(identities: readonly ConversationIdentity[]): Promise<(ConversationAgentControl | null)[]> {
+      const keys = identities.map(conversationKey);
+      if (keys.length === 0) return [];
+      const controls = await db.agentThread.findMany({
+        where: { threadKey: { in: keys } },
+        select: { threadKey: true, ...controlFields },
+      });
+      const byKey = new Map(controls.map((control) => [control.threadKey, control]));
+      return keys.map((key) => byKey.get(key) ?? null);
+    },
+
     async get(identity: ConversationIdentity): Promise<ConversationAgentControl | undefined> {
       const message = await db.whatsAppMessage.findFirst({
         where: conversationFilter(identity),
@@ -98,8 +109,13 @@ export function createConversationAgentControl(db: PrismaClient) {
       }, { isolationLevel: 'ReadCommitted' });
     },
 
-    pause(identity: ConversationIdentity): Promise<ConversationAgentControl> {
+    pause(identity: ConversationIdentity): Promise<ConversationAgentControl | undefined> {
       return db.$transaction(async (tx) => {
+        const message = await tx.whatsAppMessage.findFirst({
+          where: conversationFilter(identity),
+          select: { rowId: true },
+        });
+        if (!message) return;
         const threadKey = await lockConversation(tx, identity);
         return tx.agentThread.update({
           where: { threadKey },

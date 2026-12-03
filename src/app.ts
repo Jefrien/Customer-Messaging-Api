@@ -5,8 +5,22 @@ import type { ConversationRoutesOptions } from './modules/conversations/conversa
 import { whatsappRoutes } from './modules/whatsapp/webhook.routes.ts';
 import type { WhatsAppOptions } from './modules/whatsapp/webhook.service.ts';
 
-export function buildApp(options: WhatsAppOptions, logger = false, conversations?: ConversationRoutesOptions) {
+export function buildApp(options: WhatsAppOptions, logger = false, conversations?: ConversationRoutesOptions, corsOrigins: readonly string[] = []) {
   const app = Fastify({ logger, logController: new LogController({ disableRequestLogging: true }) });
+  const allowedOrigins = new Set(corsOrigins);
+  app.addHook('onRequest', async (request, reply) => {
+    const origin = request.headers.origin;
+    if (origin && allowedOrigins.has(origin)) {
+      reply.header('Access-Control-Allow-Origin', origin);
+      reply.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      reply.header('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      reply.header('Vary', 'Origin');
+    }
+    if (request.method === 'OPTIONS') {
+      if (!origin || !allowedOrigins.has(origin)) return reply.code(403).send();
+      return reply.code(204).send();
+    }
+  });
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof Error && 'statusCode' in error && typeof error.statusCode === 'number' &&
         error.statusCode >= 400 && error.statusCode < 500) {

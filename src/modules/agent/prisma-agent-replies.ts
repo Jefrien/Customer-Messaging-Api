@@ -26,6 +26,10 @@ export function createAgentReplyRepository(db: PrismaClient) {
         }
 
         const control = await readAgentControl(tx, threadKey);
+        if ((control?.contextResetAfterRowId ?? null) !== job.contextResetAfterRowId) {
+          await tx.agentReply.create({ data: { jobId, state: 'SUPPRESSED' } });
+          return 'suppressed';
+        }
         if (!isAgentJobAllowed(control, owner.message.receivedAt)) {
           await tx.agentReply.create({ data: { jobId, state: 'SUPPRESSED' } });
           return 'suppressed';

@@ -1,0 +1,252 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Bell, Check, CheckCheck, ChevronLeft, CircleHelp, Menu, MoreHorizontal, Search, Send, Settings2, ShieldCheck, Sparkles, UserRound, X } from 'lucide-react';
+import { api, type AgentState, type Conversation, type ConversationMessage } from './lib/api';
+import { clearSession, readSession, writeSession } from './lib/session';
+import { Button } from './components/ui/button';
+
+type StaffUser = { id: string; email: string; role: 'ADMIN' };
+
+function messageText(message: ConversationMessage | Conversation['latestMessage']) {
+  const payload = message.payload as Record<string, unknown>;
+  const direct = payload.text;
+  if (direct && typeof direct === 'object' && 'body' in direct && typeof direct.body === 'string') return direct.body;
+  if (typeof payload.body === 'string') return payload.body;
+  if (message.type === 'image') return '📷 Imagen';
+  if (message.type === 'audio') return '🎤 Nota de voz';
+  if (message.type === 'video') return '🎬 Video';
+  if (message.type === 'document') return '📎 Documento';
+  return 'Mensaje';
+}
+
+function initials(value: string) {
+  const words = value.replace(/\D/g, '') ? [value] : value.trim().split(/\s+/);
+  return words.slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join('') || 'C';
+}
+
+function formatTime(value: string | null) {
+  if (!value) return '';
+  const date = new Date(value);
+  const today = new Date();
+  return date.toDateString() === today.toDateString()
+    ? date.toLocaleTimeString('es-GT', { hour: '2-digit', minute: '2-digit' })
+    : date.toLocaleDateString('es-GT', { day: '2-digit', month: 'short' });
+}
+
+function Login({ onLogin }: { onLogin: (user: StaffUser, token: string) => void }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const session = await api.login(email, password);
+      await writeSession(session.token);
+      onLogin(session.user, session.token);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'No se pudo iniciar sesión');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <main className="login-wrap">
+    <div className="login-glow" />
+    <section className="login-card">
+      <div className="brand-mark large"><span>dt</span><i /></div>
+      <p className="eyebrow">DULCE TENTACIÓN · EQUIPO</p>
+      <h1>Tu bandeja,<br /><em>en un solo lugar.</em></h1>
+      <p className="muted login-copy">Inicia sesión con tu cuenta de administrador para atender conversaciones.</p>
+      <form onSubmit={submit} className="login-form">
+        <label>Correo electrónico<input autoComplete="username" type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="tu@correo.com" required /></label>
+        <label>Contraseña<input autoComplete="current-password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Tu contraseña" required /></label>
+        {error && <p className="form-error">{error}</p>}
+        <Button disabled={busy} className="login-submit">{busy ? 'Entrando…' : 'Entrar a la bandeja'} <ChevronLeft className="arrow-forward" size={17} /></Button>
+      </form>
+      <div className="secure-note"><ShieldCheck size={15} /> Acceso privado para administradores</div>
+    </section>
+    <span className="login-footer">CUSTOMER MESSAGING · ADMIN</span>
+  </main>;
+}
+
+export function App() {
+  const [user, setUser] = useState<StaffUser | null>(null);
+  const [ready, setReady] = useState(false);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<ConversationMessage[]>([]);
+  const [agentState, setAgentState] = useState<AgentState | null>(null);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<'all' | 'agent' | 'human'>('all');
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [showAdmin, setShowAdmin] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  const selected = conversations.find((item) => item.id === selectedId) ?? null;
+  const visibleConversations = useMemo(() => conversations.filter((item) => {
+    const label = item.peerPhone ?? item.peerUserId ?? 'Contacto';
+    const matchesSearch = `${label} ${messageText(item.latestMessage)}`.toLowerCase().includes(search.toLowerCase());
+    const matchesFilter = filter === 'all' || (filter === 'agent' ? item.agentStatus?.status !== 'paused' : item.agentStatus?.status === 'paused');
+    return matchesSearch && matchesFilter;
+  }), [conversations, search, filter]);
+
+  const loadConversations = useCallback(async () => {
+    const result = await api.conversations();
+    setConversations(result.items);
+  }, []);
+
+  const loadDetail = useCallback(async (id: string, showSpinner = false) => {
+    if (showSpinner) setLoadingMessages(true);
+    try {
+      const [page, status] = await Promise.all([api.messages(id), api.agent(id).catch(() => null)]);
+      setMessages([...page.items].reverse());
+      setAgentState(status);
+      const latestIncoming = [...page.items].find((item) => item.origin === 'CUSTOMER');
+      if (latestIncoming) void api.markRead(id, latestIncoming.wamid).catch(() => undefined);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'No se pudo cargar el chat');
+    } finally {
+      if (showSpinner) setLoadingMessages(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const token = await readSession();
+        if (token) setUser(await api.me());
+      } catch { await clearSession(); }
+      setReady(true);
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    let alive = true;
+    const refresh = async () => {
+      try { await loadConversations(); }
+      catch (reason) { if (alive) setError(reason instanceof Error ? reason.message : 'No se pudo actualizar la bandeja'); }
+    };
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 7000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [user, loadConversations]);
+
+  useEffect(() => {
+    if (!selectedId || !user) return;
+    void loadDetail(selectedId, true);
+    const timer = window.setInterval(() => { void loadDetail(selectedId); }, 5000);
+    return () => window.clearInterval(timer);
+  }, [selectedId, user, loadDetail]);
+
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, selectedId]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(''), 2600);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  async function sendMessage(event: FormEvent) {
+    event.preventDefault();
+    const text = draft.trim();
+    if (!selectedId || !text || sending) return;
+    setSending(true);
+    setError('');
+    try {
+      await api.send(selectedId, text);
+      setDraft('');
+      await Promise.all([loadDetail(selectedId), loadConversations()]);
+      setNotice('Mensaje enviado · tomaste el control de esta conversación');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'No se pudo enviar el mensaje');
+    } finally { setSending(false); }
+  }
+
+  async function toggleAgent() {
+    if (!selectedId) return;
+    try {
+      const state = agentState?.status === 'paused' ? await api.resumeAgent(selectedId) : await api.pauseAgent(selectedId);
+      setAgentState(state);
+      setNotice(state.status === 'paused' ? 'Agente pausado para este chat' : 'Agente reactivado para este chat');
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo cambiar el agente'); }
+  }
+
+  async function resetContext() {
+    if (!selectedId) return;
+    try {
+      const state = await api.resetContext(selectedId);
+      setAgentState(state);
+      setMenuOpen(false);
+      setNotice('Contexto del agente reiniciado');
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo reiniciar el contexto'); }
+  }
+
+  async function logout() {
+    try { await api.logout(); } catch { /* The server session may already have expired. */ }
+    await clearSession();
+    setUser(null);
+    setConversations([]);
+    setSelectedId(null);
+  }
+
+  if (!ready) return <div className="boot-screen"><div className="brand-mark"><span>dt</span><i /></div><span>Preparando tu bandeja</span></div>;
+  if (!user) return <Login onLogin={(nextUser) => setUser(nextUser)} />;
+
+  return <main className={`app-shell ${selectedId ? 'chat-open' : ''}`}>
+    <aside className="sidebar">
+      <header className="sidebar-head">
+        <div className="brand-lockup"><div className="brand-mark"><span>dt</span><i /></div><div><strong>dulce<span>·</span>CRM</strong><small>Customer Messaging</small></div></div>
+        <Button variant="ghost" size="icon" aria-label="Administración" onClick={() => setShowAdmin((value) => !value)}><Settings2 size={19} /></Button>
+      </header>
+      <div className="inbox-title"><div><span className="eyebrow">TU EQUIPO</span><h1>Bandeja</h1></div><div className="online-badge"><i /> En línea</div></div>
+      <div className="search-box"><Search size={17} /><input placeholder="Buscar conversaciones" value={search} onChange={(event) => setSearch(event.target.value)} /><kbd>⌘ K</kbd></div>
+      <div className="filter-tabs" role="tablist" aria-label="Filtro de conversación">
+        <button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>Todos <b>{conversations.length}</b></button>
+        <button className={filter === 'agent' ? 'active' : ''} onClick={() => setFilter('agent')}>Agente</button>
+        <button className={filter === 'human' ? 'active' : ''} onClick={() => setFilter('human')}>Equipo</button>
+      </div>
+      <div className="list-heading"><span>RECIENTES</span><button onClick={() => void loadConversations()} title="Actualizar"><MoreHorizontal size={18} /></button></div>
+      <div className="conversation-list">
+        {visibleConversations.length === 0 ? <div className="empty-list"><div className="empty-icon"><Search size={20} /></div><strong>{search ? 'Sin resultados' : 'Tu bandeja está tranquila'}</strong><span>{search ? 'Prueba con otro nombre o mensaje.' : 'Cuando llegue un mensaje nuevo, aparecerá aquí.'}</span></div> : visibleConversations.map((item, index) => {
+          const name = item.peerPhone ?? item.peerUserId ?? 'Contacto';
+          const active = selectedId === item.id;
+          return <button key={item.id} className={`conversation-row ${active ? 'selected' : ''}`} onClick={() => { setSelectedId(item.id); setError(''); }}>
+            <div className={`avatar avatar-${index % 5}`}>{initials(name)}<i className="avatar-presence" /></div>
+            <div className="row-content"><div className="row-title"><strong>{name}</strong><time>{formatTime(item.latestMessage.sentAt ?? item.latestMessage.receivedAt)}</time></div><div className="row-preview"><span>{messageText(item.latestMessage)}</span>{item.latestMessage.origin === 'CUSTOMER' && <i className="unread-dot" />}</div><div className="row-meta"><span className={`origin-tag ${item.agentStatus?.status === 'paused' ? '' : 'incoming'}`}>{item.agentStatus?.status === 'paused' ? 'EQUIPO' : 'AGENTE'}</span><span>{item.latestMessage.type}</span></div></div>
+          </button>;
+        })}
+      </div>
+      <footer className="sidebar-foot"><div className="user-avatar">{initials(user.email)}</div><div className="user-details"><strong>{user.email.split('@')[0]}</strong><span>Administrador</span></div><Button variant="ghost" size="icon" aria-label="Cerrar sesión" onClick={() => void logout()}><Menu size={18} /></Button></footer>
+    </aside>
+
+    <section className="chat-panel">
+      {!selected ? <div className="welcome-panel"><div className="welcome-art"><div className="art-orbit orbit-one"/><div className="art-orbit orbit-two"/><div className="art-center"><span>dt</span><Sparkles size={22}/></div><div className="art-bubble bubble-one">Hola ✨</div><div className="art-bubble bubble-two"><CheckCheck size={15}/> Entregado</div></div><p className="eyebrow">ATENCIÓN CON CARIÑO</p><h2>Tus conversaciones,<br/><em>listas para continuar.</em></h2><p>Selecciona un chat de la bandeja y sigue la conversación desde aquí.</p><div className="welcome-stats"><div><strong>{conversations.length}</strong><span>conversaciones</span></div><i/><div><strong>{conversations.filter((item) => item.latestMessage.origin === 'CUSTOMER').length}</strong><span>por atender</span></div></div></div> : <>
+        <header className="chat-header">
+          <Button variant="ghost" size="icon" className="back-button" aria-label="Volver a la bandeja" onClick={() => setSelectedId(null)}><ChevronLeft size={22}/></Button>
+          <div className="avatar avatar-chat">{initials(selected.peerPhone ?? selected.peerUserId ?? 'C')}</div>
+          <div className="chat-person"><strong>{selected.peerPhone ?? selected.peerUserId ?? 'Contacto'}</strong><span><i/> WhatsApp · conversación activa</span></div>
+          <div className="chat-header-actions"><button className={`agent-pill ${agentState?.status === 'paused' ? 'paused' : ''}`} onClick={() => void toggleAgent()} title={agentState?.status === 'paused' ? 'Reactivar agente en este chat' : 'Pausar agente en este chat'}><Sparkles size={14}/>{agentState?.status === 'paused' ? 'Equipo al mando' : 'Agente activo'}</button><div className="menu-wrap"><Button variant="ghost" size="icon" aria-label="Más controles" onClick={() => setMenuOpen((value) => !value)}><MoreHorizontal size={21}/></Button>{menuOpen && <div className="action-menu"><button onClick={() => void resetContext()}><Sparkles size={16}/> Reiniciar contexto</button><button onClick={() => { setMenuOpen(false); setShowAdmin(true); }}><Settings2 size={16}/> Ver ajustes</button></div>}</div></div>
+        </header>
+        {agentState?.status === 'paused' && <div className="takeover-banner"><div className="takeover-icon"><UserRound size={15}/></div><span><strong>El equipo tiene el control.</strong> El agente no responderá en este chat.</span><button onClick={() => void toggleAgent()}>Reactivar agente</button></div>}
+        <div className="chat-background"><div className="date-chip">HOY</div>{loadingMessages ? <div className="loading-history">Cargando mensajes…</div> : messages.length === 0 ? <div className="message-empty">Todavía no hay mensajes en esta conversación.</div> : messages.map((message) => {
+          const outgoing = message.origin !== 'CUSTOMER';
+          return <div key={message.wamid} className={`message-line ${outgoing ? 'outgoing' : 'incoming'}`}><div className="message-bubble">{!outgoing && <span className="message-sender">{selected.peerPhone ?? 'Cliente'}</span>}<p>{messageText(message)}</p><div className="message-meta"><time>{formatTime(message.sentAt ?? message.receivedAt)}</time>{outgoing && <CheckCheck size={14} className="message-check"/>}</div></div></div>;
+        })}<div ref={endRef}/></div>
+        <div className="composer-area"><div className="composer-hint"><span><ShieldCheck size={13}/> Respondes como equipo</span><span>Al enviar, el agente se pausará</span></div><form className="composer" onSubmit={(event) => void sendMessage(event)}><button type="button" className="compose-plus" aria-label="Adjuntar (próximamente)">+</button><input value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Escribe un mensaje…" aria-label="Mensaje"/><div className="compose-tools"><button type="button" aria-label="Ayuda"><CircleHelp size={17}/></button><Button size="icon" className="send-button" disabled={sending || !draft.trim()} aria-label="Enviar"><Send size={17}/></Button></div></form></div>
+      </>}
+    </section>
+
+    {showAdmin && <div className="drawer-backdrop" onClick={() => setShowAdmin(false)}><aside className="admin-drawer" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">ESPACIO DE TRABAJO</span><h2>Administración</h2></div><Button variant="ghost" size="icon" onClick={() => setShowAdmin(false)} aria-label="Cerrar"><X size={19}/></Button></header><div className="admin-user"><div className="user-avatar large-user">{initials(user.email)}</div><div><strong>{user.email}</strong><span>Administrador</span></div></div><div className="setting-card"><div className="setting-icon"><ShieldCheck size={18}/></div><div><strong>Cuenta protegida</strong><span>Sesión individual de administrador</span></div><Check size={16}/></div><div className="setting-card"><div className="setting-icon violet"><Bell size={18}/></div><div><strong>Notificaciones push</strong><span>Falta conectar Firebase y el envío en servidor</span></div><span className="coming-soon">PRONTO</span></div><div className="drawer-divider"/><button className="drawer-logout" onClick={() => void logout()}><UserRound size={17}/> Cerrar sesión</button><p className="drawer-version">CUSTOMER MESSAGING <span>·</span> ADMIN</p></aside></div>}
+
+    {(error || notice) && <div className={`toast ${error ? 'toast-error' : ''}`} role="status"><span>{error || notice}</span><button onClick={() => { setError(''); setNotice(''); }} aria-label="Cerrar"><X size={16}/></button></div>}
+    <nav className="mobile-nav"><button className="active"><Menu size={18}/>Bandeja</button><button onClick={() => setShowAdmin(true)}><Settings2 size={18}/>Ajustes</button><div className="mobile-user">{initials(user.email)}</div></nav>
+  </main>;
+}

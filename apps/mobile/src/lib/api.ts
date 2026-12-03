@@ -1,0 +1,68 @@
+import { readSession } from './session';
+
+const configuredApiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim().replace(/\/$/, '');
+// In local Vite development, same-origin requests go through the dev-server proxy.
+const apiBase = configuredApiBase || (import.meta.env.DEV ? '' : 'https://crm.dulcetentaciongt.com');
+
+export interface ApiPage<T> { items: T[]; nextCursor: string | null }
+export interface ConversationMessage {
+  wamid: string;
+  origin: 'CUSTOMER' | 'WHATSAPP_BUSINESS_APP' | 'CLOUD_API';
+  type: string;
+  sentAt: string | null;
+  receivedAt: string;
+  payload: Record<string, unknown>;
+  deliveryStatus: { status: string; occurredAt: string | null } | null;
+}
+export interface Conversation {
+  id: string;
+  accountId: string;
+  phoneNumberId: string;
+  peerPhone: string | null;
+  peerUserId: string | null;
+  latestMessage: Omit<ConversationMessage, 'deliveryStatus'>;
+  agentStatus: AgentState | null;
+}
+export interface AgentState {
+  status: 'enabled' | 'paused';
+  pausedAt: string | null;
+  resumedAt: string | null;
+  contextResetAfterRowId: string | null;
+}
+
+async function request<T>(path: string, init: RequestInit = {}, token?: string): Promise<T> {
+  const session = token ?? await readSession();
+  const response = await fetch(`${apiBase}${path}`, {
+    ...init,
+    headers: {
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(session ? { Authorization: `Bearer ${session}` } : {}),
+      ...init.headers,
+    },
+  });
+  if (response.status === 204) return undefined as T;
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = typeof body.message === 'string' ? body.message : `Error de API (${response.status})`;
+    throw new Error(error);
+  }
+  return body as T;
+}
+
+export const api = {
+  login: (email: string, password: string) => request<{ token: string; expiresAt: string; user: { id: string; email: string; role: 'ADMIN' } }>(
+    '/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }, '',
+  ),
+  me: () => request<{ id: string; email: string; role: 'ADMIN' }>('/auth/me'),
+  logout: () => request<void>('/auth/logout', { method: 'POST' }),
+  conversations: () => request<ApiPage<Conversation>>('/conversations?limit=50'),
+  messages: (id: string) => request<ApiPage<ConversationMessage>>(`/conversations/${encodeURIComponent(id)}/messages?limit=50`),
+  send: (id: string, text: string) => request<{ wamid: string; status: string }>(`/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', body: JSON.stringify({ text }) }),
+  agent: (id: string) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent`),
+  pauseAgent: (id: string) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent/pause`, { method: 'POST' }),
+  resumeAgent: (id: string) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent`, { method: 'POST' }),
+  resetContext: (id: string) => request<AgentState>(`/conversations/${encodeURIComponent(id)}/agent/context/reset`, { method: 'POST' }),
+  markRead: (id: string, wamid: string) => request<{ wamid: string; status: string }>(
+    `/conversations/${encodeURIComponent(id)}/read`, { method: 'POST', body: JSON.stringify({ wamid }) },
+  ),
+};
