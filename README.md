@@ -104,6 +104,17 @@ curl -X POST "https://crm.dulcetentaciongt.com/conversations/$CONVERSATION_ID/re
 
 Al confirmar Meta la operación, la API devuelve el WAMID, `status: "read"` y el valor de `typing`.
 
+### Limpiar el contexto del agente
+
+El agente usa los últimos 12 mensajes de texto guardados. Para que deje de tomar en cuenta respuestas equivocadas anteriores, puedes resetear el contexto de un hilo sin borrar el historial, cambiar el estado de pausa ni eliminar pedidos:
+
+```sh
+curl -X POST "https://crm.dulcetentaciongt.com/conversations/$CONVERSATION_ID/agent/context/reset" \
+  -H "Authorization: Bearer $CONVERSATIONS_API_TOKEN"
+```
+
+El siguiente mensaje del cliente inicia contexto nuevo. Si el agente estaba pausado para que responda un operador, este reset no lo reactiva; usa `POST /conversations/:id/agent` para reanudarlo explícitamente.
+
 ## Worker del agente
 
 El worker es otro proceso Node.js del mismo proyecto. Procesa hasta cinco conversaciones en paralelo por defecto y toma el siguiente mensaje de cada hilo cuando termina el anterior. Cuando `AGENT_QUEUE_ENABLED=true`, los mensajes entrantes nuevos crean un trabajo en MySQL dentro de la misma transacción. Los ecos manuales y los estados de entrega siguen su procesamiento habitual.
@@ -114,7 +125,7 @@ Para probar con un solo contacto, configura `AGENT_TEST_MODE=true` y `AGENT_TEST
 
 Los datos bancarios están fuera de `negocio.md`, porque este repositorio es público. Si quieres que el agente los comparta al recibir una consulta de pago, configura el nombre, número y titular de cada cuenta en `AGENT_PAYMENT_ACCOUNT_1_NAME`, `AGENT_PAYMENT_ACCOUNT_1_NUMBER`, `AGENT_PAYMENT_ACCOUNT_1_HOLDER` y las variables equivalentes con `_2` dentro del `.env` privado del VPS.
 
-El agente lee `negocio.md` desde el repositorio; el workflow incluye una copia en el build publicado. Completa ese documento con la información aprobada del negocio y despliega el cambio. También puedes definir `AGENT_KNOWLEDGE_PATH` para usar una ruta distinta en el servidor. El documento se carga en cada trabajo para que los cambios entren en vigor sin reiniciar el worker. El agente incluye los últimos 12 mensajes de texto del hilo; por ahora omite mensajes que no contienen texto legible.
+El agente lee `negocio.md` desde el repositorio; el workflow incluye una copia en el build publicado. Completa ese documento con la información aprobada del negocio y despliega el cambio. También puedes definir `AGENT_KNOWLEDGE_PATH` para usar una ruta distinta en el servidor. El documento se carga en cada trabajo para que los cambios entren en vigor sin reiniciar el worker. El agente incluye los últimos 12 mensajes de texto del hilo; por ahora omite mensajes que no contienen texto legible. Usa el endpoint de reset para descartar respuestas anteriores del contexto sin borrarlas del historial.
 
 El agente tiene una herramienta para enviar la imagen oficial del menú cuando le preguntan por el catálogo, precios o tamaños de pasteles. Usa la URL pública de `negocio.md` (editable con `AGENT_MENU_IMAGE_URL`), registra el WAMID en el historial y evita repetir el menú durante 24 horas. Si el cliente pide expresamente reenviarlo, puede volver a enviarlo. Los registros de ejecución evitan repetir un envío cuyo resultado quedó incierto.
 
@@ -122,7 +133,7 @@ El envío usa un mensaje `image` con un enlace HTTPS público. Meta confirma la 
 
 El agente ya puede guardar pedidos aceptados en MySQL con una referencia y precios calculados por el servidor. Los pedidos de más de Q300 quedan pendientes de anticipo y no se anuncian como agendados. Para pasteles que se solicitan dentro de cuatro horas, productos fuera del catálogo y casos que requieren revisión, el agente registra el contexto, avisa al cliente y pausa el hilo hasta que un operador lo reactive.
 
-La migración `20261203030000_customer_orders` crea las tablas de pedidos, sus productos y las solicitudes de atención humana. El workflow de deploy aplica las migraciones antes de reiniciar los procesos. El catálogo de precios implementado está limitado a los tamaños y extras explícitos de `negocio.md`; promociones, inventario, agenda y verificación de pagos todavía no tienen integración.
+La migración `20261203030000_customer_orders` crea las tablas de pedidos, sus productos y las solicitudes de atención humana. La migración `20261203040000_agent_context_reset` añade el marcador de reset de contexto. El workflow de deploy aplica las migraciones antes de reiniciar los procesos. El catálogo de precios implementado está limitado a los tamaños y extras explícitos de `negocio.md`; promociones, inventario, agenda y verificación de pagos todavía no tienen integración.
 
 Las reglas generales están en el código y la información comercial editable está en Markdown. No agregues credenciales ni datos privados de clientes al documento. El agente debe preguntar o derivar a un operador cuando falte información; los controles de pausa y reserva evitan enviar respuestas automáticas después de que el operador tomó el hilo. Los reintentos usan espera exponencial y un trabajo fallido queda registrado en MySQL tras agotar sus intentos.
 

@@ -5,13 +5,14 @@ import { conversationFilter, conversationKey, lockConversation } from '../conver
 export interface ConversationAgentControl {
   pausedAt: Date | null;
   resumedAt: Date | null;
+  contextResetAfterRowId?: bigint | null;
 }
 
 export function isAgentJobAllowed(control: ConversationAgentControl | null, receivedAt: Date): boolean {
   return !control?.pausedAt && (!control?.resumedAt || receivedAt > control.resumedAt);
 }
 
-const controlFields = { pausedAt: true, resumedAt: true } satisfies Prisma.AgentThreadSelect;
+const controlFields = { pausedAt: true, resumedAt: true, contextResetAfterRowId: true } satisfies Prisma.AgentThreadSelect;
 
 export function readAgentControl(db: Pick<PrismaClient, 'agentThread'>, threadKey: string) {
   return db.agentThread.findUnique({ where: { threadKey }, select: controlFields });
@@ -66,6 +67,32 @@ export function createConversationAgentControl(db: PrismaClient) {
         return tx.agentThread.update({
           where: { threadKey },
           data: { pausedAt: null, resumedAt: new Date() },
+          select: controlFields,
+        });
+      }, { isolationLevel: 'ReadCommitted' });
+    },
+
+    resetContext(identity: ConversationIdentity): Promise<ConversationAgentControl | undefined> {
+      return db.$transaction(async (tx) => {
+        const threadKey = await lockConversation(tx, identity);
+        const pending = await tx.agentJob.findFirst({
+          where: { threadKey, finishedAt: null },
+          orderBy: { messageRowId: 'asc' },
+          select: { messageRowId: true },
+        });
+        const cutoffMessage = await tx.whatsAppMessage.findFirst({
+          where: {
+            ...conversationFilter(identity),
+            ...(pending ? { rowId: { lt: pending.messageRowId } } : {}),
+          },
+          orderBy: { rowId: 'desc' },
+          select: { rowId: true },
+        });
+        if (!cutoffMessage && !pending) return;
+
+        return tx.agentThread.update({
+          where: { threadKey },
+          data: { contextResetAfterRowId: cutoffMessage?.rowId ?? 0n },
           select: controlFields,
         });
       }, { isolationLevel: 'ReadCommitted' });

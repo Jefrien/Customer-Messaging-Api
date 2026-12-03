@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { PrismaClient } from '../../generated/prisma/client.ts';
-import { conversationFilter, resolveConversationIdentity } from '../conversations/conversation-scope.ts';
+import { conversationFilter, conversationKey, resolveConversationIdentity } from '../conversations/conversation-scope.ts';
 import type { IncomingMessage, JsonObject, JsonValue } from '../conversations/conversation-event.ts';
 import type { Agent } from './agent.ts';
 import type { ClaimedAgentJob } from './prisma-agent-queue.ts';
@@ -171,13 +171,23 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, knowledgeP
       // Mark the customer's message as read and show typing only when we can answer it.
       await onThinking?.(message);
       let handoffRequested = false;
+      const thread = await db.agentThread.findUnique({
+        where: { threadKey: conversationKey(identity) },
+        select: { contextResetAfterRowId: true },
+      });
+      const rowIdFilter = {
+        ...(thread?.contextResetAfterRowId === null || thread?.contextResetAfterRowId === undefined
+          ? {}
+          : { gt: thread.contextResetAfterRowId }),
+        ...(job === undefined ? {} : { lte: job.id }),
+      };
 
       const [knowledge, rows] = await Promise.all([
         loadKnowledge(configuredPath, configuredKnowledgePath === undefined),
         db.whatsAppMessage.findMany({
           where: {
             ...conversationFilter(identity),
-            ...(job === undefined ? {} : { rowId: { lte: job.id } }),
+            ...(Object.keys(rowIdFilter).length === 0 ? {} : { rowId: rowIdFilter }),
           },
           orderBy: { rowId: 'desc' },
           take: maxHistoryMessages,

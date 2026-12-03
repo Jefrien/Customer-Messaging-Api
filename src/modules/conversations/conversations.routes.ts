@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyPluginAsync } from 'fastify';
 import type { createConversationAgentControl } from '../agent/conversation-agent-control.ts';
+import type { ConversationAgentControl } from '../agent/conversation-agent-control.ts';
 import type { createConversationSender } from './send-conversation-message.ts';
 import type { ConversationMessage, ConversationReader } from './conversation-reader.ts';
 import { conversationId, encodeOpaque, parseConversationId, parseListCursor, parseRowId } from './conversation-pagination.ts';
@@ -34,6 +35,15 @@ const conversationParams = {
 
 function serializeMessage<Message extends ConversationMessage>({ rowId: _rowId, ...message }: Message) {
   return message;
+}
+
+function serializeAgentControl(control: ConversationAgentControl) {
+  return {
+    status: control.pausedAt ? 'paused' : 'enabled',
+    pausedAt: control.pausedAt,
+    resumedAt: control.resumedAt,
+    contextResetAfterRowId: control.contextResetAfterRowId?.toString() ?? null,
+  };
 }
 
 function digest(value: string) {
@@ -223,7 +233,24 @@ export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> =
         return reply.code(404).send({ message: 'Conversation not found' });
       }
 
-      return { status: control.pausedAt ? 'paused' : 'enabled', ...control };
+      return serializeAgentControl(control);
     },
   });
+
+  app.post<{ Params: { id: string } }>(
+    '/conversations/:id/agent/context/reset',
+    { schema: { params: conversationParams } },
+    async (request, reply) => {
+      if (!agentControl) {
+        return reply.code(503).send({ message: 'Conversation agent control is not configured' });
+      }
+      const identity = parseConversationId(request.params.id);
+      const control = identity && await agentControl.resetContext(identity);
+      if (!control) {
+        return reply.code(404).send({ message: 'Conversation not found' });
+      }
+      request.log.info({ conversationId: request.params.id, contextResetAfterRowId: control.contextResetAfterRowId?.toString() }, 'Agent context reset');
+      return serializeAgentControl(control);
+    },
+  );
 };
