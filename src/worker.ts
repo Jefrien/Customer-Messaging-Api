@@ -8,6 +8,7 @@ import { createAgentReplySender } from './modules/agent/send-agent-reply.ts';
 import { createWhatsAppImageSender, createWhatsAppReadReceiptSender, createWhatsAppTextSender } from './modules/whatsapp/cloud-api.ts';
 import { createAgentQueue } from './modules/agent/prisma-agent-queue.ts';
 import { createCatalogImageSender } from './modules/agent/send-catalog-image.ts';
+import { createProductImageSender } from './modules/agent/send-product-image.ts';
 import { createCustomerOrder } from './modules/agent/create-customer-order.ts';
 import { createConversationAgentControl } from './modules/agent/conversation-agent-control.ts';
 import { resolveConversationIdentity } from './modules/conversations/conversation-scope.ts';
@@ -86,6 +87,7 @@ const markIncomingReadAndType = metaAccessToken
 const sendCatalogImage = metaAccessToken && sendCloudImage
   ? createCatalogImageSender(db, sendCloudImage, AGENT_MENU_IMAGE_URL)
   : undefined;
+const sendProductImage = sendCloudImage ? createProductImageSender(db, sendCloudImage) : undefined;
 const createOrder = createCustomerOrder(db);
 const agentControl = createConversationAgentControl(db);
 const shutdown = new AbortController();
@@ -123,7 +125,7 @@ try {
     agentTask = runAgentWorker({
       queue: createAgentQueue(db, new Date()),
       agent: createOpenAIAgent({
-        apiKey: openAiApiKey!, db, model: agentModel, paymentDetails, sendCatalogImage, sendCustomMessage: sendCloudText, sendCustomImage: sendCloudImage, configuration: agentConfiguration,
+        apiKey: openAiApiKey!, db, model: agentModel, paymentDetails, sendCatalogImage, sendProductImage, sendCustomMessage: sendCloudText, sendCustomImage: sendCloudImage, configuration: agentConfiguration,
         onThinking: markIncomingReadAndType && (async (message) => {
           const marked = await markIncomingReadAndType(message.phoneNumberId, message.id, true);
           if (!marked) {

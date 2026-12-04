@@ -5,5 +5,6 @@ dist/
 
 /src/generated/prisma/
 /storage/media/
+/storage/product-media/
 /apps/mobile/android/app/google-services.json
 /apps/mobile/android/.idea/

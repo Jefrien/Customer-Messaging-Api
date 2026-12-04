@@ -10,6 +10,7 @@ export interface AgentMenuProduct {
   kind: AgentMenuProductKind;
   enabled: boolean;
   chocolateBreadAllowed: boolean;
+  mediaUrls?: string[];
 }
 
 export const defaultAgentMenu: AgentMenuProduct[] = [
@@ -110,10 +111,15 @@ export function validateAgentMenu(value: unknown, categories?: readonly string[]
         typeof product.chocolateBreadAllowed !== 'boolean') {
       throw new Error('La categoría operativa del producto no es válida');
     }
+    const mediaUrls = product.mediaUrls ?? [];
+    if (!Array.isArray(mediaUrls) || mediaUrls.length > 8 || mediaUrls.some((url) => {
+      if (typeof url !== 'string' || url.length > 2048) return true;
+      try { return new URL(url).protocol !== 'https:'; } catch { return true; }
+    })) throw new Error('Cada producto admite hasta 8 imágenes con URL HTTPS válida');
     hasEnabledProduct ||= product.enabled;
   }
   if (!hasEnabledProduct) throw new Error('Debe haber al menos un producto disponible en el menú');
-  return value as AgentMenuProduct[];
+  return value.map((item) => ({ ...(item as AgentMenuProduct), mediaUrls: (item as AgentMenuProduct).mediaUrls ?? [] }));
 }
 
 export function formatAgentMenu(products: readonly AgentMenuProduct[]) {
@@ -122,7 +128,7 @@ export function formatAgentMenu(products: readonly AgentMenuProduct[]) {
     groups.set(product.category, [...(groups.get(product.category) ?? []), product]);
   }
   const available = [...groups].map(([category, items]) =>
-    `${category}:\n${items.map((item) => `- ${item.name}: Q${item.price} [${item.code}]`).join('\n')}`,
+    `${category}:\n${items.map((item) => `- ${item.name}: Q${item.price} [${item.code}]${item.mediaUrls?.length ? ' [con foto(s)]' : ''}`).join('\n')}`,
   ).join('\n\n');
   const unavailable = products.filter((item) => !item.enabled);
   return unavailable.length

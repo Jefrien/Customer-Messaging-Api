@@ -79,6 +79,7 @@ export interface AgentMenuProduct {
   kind: 'cake' | 'regular' | 'instant';
   enabled: boolean;
   chocolateBreadAllowed: boolean;
+  mediaUrls: string[];
 }
 export interface AgentConfiguration {
   version: number;
@@ -154,6 +155,17 @@ export const api = {
   }),
   orders: (view: 'pending' | 'registered') => request<{ items: CustomerOrder[] }>(`/orders?view=${view}`),
   registerOrder: (id: string) => request<CustomerOrder>(`/orders/${encodeURIComponent(id)}/register`, { method: 'PATCH' }),
+  uploadProductMedia: async (file: File): Promise<{ url: string }> => {
+    const token = readSession();
+    const response = await fetch(`${apiBase}/admin/agent/product-media`, {
+      method: 'POST',
+      headers: { 'Content-Type': file.type, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: await file.arrayBuffer(),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(typeof body.message === 'string' ? body.message : `Error de API (${response.status})`);
+    return body as { url: string };
+  },
   agentConfiguration: () => request<{ current: AgentConfiguration; history: AgentConfigurationRevision[] }>('/admin/agent/config'),
   agentTestMode: () => request<AgentTestModeSettings>('/admin/agent/test-mode'),
   saveAgentTestMode: (settings: AgentTestModeSettings) => request<AgentTestModeSettings>('/admin/agent/test-mode', {

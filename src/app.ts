@@ -12,12 +12,15 @@ import { notificationsRoutes } from './modules/notifications/notifications.route
 import { agentConfigurationRoutes } from './modules/agent/agent-configuration.routes.ts';
 import { agentAdminRoutes } from './modules/agent/agent-admin.routes.ts';
 import type { AgentConfigurationStore } from './modules/agent/agent-configuration.ts';
+import { productMediaRoutes } from './modules/agent/product-media.routes.ts';
 
 export interface AdminRoutesOptions {
   db: PrismaClient;
   auth: ReturnType<typeof createStaffAuthService>;
   devices: PushDeviceDirectory;
   agentConfiguration: AgentConfigurationStore;
+  productMediaDirectory?: string;
+  productMediaPublicBaseUrl: string;
 }
 
 export function buildApp(options: WhatsAppOptions, logger = false, conversations?: ConversationRoutesOptions, corsOrigins: readonly string[] = [], admin?: AdminRoutesOptions) {
@@ -62,6 +65,7 @@ export function buildApp(options: WhatsAppOptions, logger = false, conversations
     app.register(ordersRoutes, { db: admin.db, auth: admin.auth });
     app.register(notificationsRoutes, { devices: admin.devices, auth: admin.auth });
     app.register(agentConfigurationRoutes, { auth: admin.auth, configuration: admin.agentConfiguration, db: admin.db });
+    app.register(productMediaRoutes, { auth: admin.auth, directory: admin.productMediaDirectory, publicBaseUrl: admin.productMediaPublicBaseUrl });
     app.register(agentAdminRoutes, { auth: admin.auth, configuration: admin.agentConfiguration, reader: conversations?.reader });
   }
   return app;

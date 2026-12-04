@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { PushNotifications } from '@capacitor/push-notifications';
-import { Bell, Bot, Check, CheckCheck, ChevronLeft, CircleHelp, ClipboardList, Menu, MoreHorizontal, Pencil, Search, Send, Settings2, ShieldCheck, Sparkles, UserRound, X } from 'lucide-react';
+import { Bell, Bot, Check, CheckCheck, ChevronLeft, CircleHelp, ClipboardList, Headset, Menu, MoreHorizontal, Pencil, Search, Send, Settings2, ShieldCheck, Sparkles, UserRound, X } from 'lucide-react';
 import { api, type AgentState, type Conversation, type ConversationMessage, type CustomerOrder } from './lib/api';
 import { clearSession, readSession, writeSession } from './lib/session';
 import { Button } from './components/ui/button';
@@ -520,7 +520,7 @@ export function App() {
         <div className="brand-lockup"><div className="brand-mark"><span>dt</span><i /></div><div><strong>dulce<span>·</span>CRM</strong><small>Customer Messaging</small></div></div>
         <Button variant="ghost" size="icon" aria-label="Administración" onClick={() => setShowAdmin((value) => !value)}><Settings2 size={19} /></Button>
       </header>
-      <div className="inbox-title"><div><span className="eyebrow">TU EQUIPO</span><h1>Bandeja</h1></div><div className="online-badge"><i /> En línea</div></div>
+      <div className="inbox-title"><div className="inbox-title-main"><span className="support-icon"><Headset size={17} strokeWidth={1.8}/></span><div><span className="eyebrow">TU EQUIPO</span><h1>Bandeja</h1></div></div><div className="online-badge"><i /> En línea</div></div>
       <div className="workspace-switch"><button className={workspaceView === 'inbox' ? 'active' : ''} onClick={() => setWorkspaceView('inbox')}><Menu size={15}/> Bandeja</button><button className={workspaceView === 'orders' ? 'active' : ''} onClick={() => { setSelectedId(null); setWorkspaceView('orders'); }}><ClipboardList size={15}/> Pedidos</button></div>
       <div className="search-box"><Search size={17} /><input placeholder="Buscar conversaciones" value={search} onChange={(event) => setSearch(event.target.value)} /><kbd>⌘ K</kbd></div>
       <div className="filter-tabs" role="tablist" aria-label="Filtro de conversación">

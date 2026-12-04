@@ -4,6 +4,7 @@ import type { IncomingMessage, JsonObject, JsonValue } from '../conversations/co
 import type { Agent } from './agent.ts';
 import type { ClaimedAgentJob } from './prisma-agent-queue.ts';
 import type { createCatalogImageSender } from './send-catalog-image.ts';
+import type { createProductImageSender } from './send-product-image.ts';
 import type { CreateOrderInput } from './create-customer-order.ts';
 import type { createCustomerOrder } from './create-customer-order.ts';
 import { recordAgentHandoff } from './create-customer-order.ts';
@@ -32,6 +33,7 @@ interface OpenAIAgentOptions {
   model?: string;
   paymentDetails?: string;
   sendCatalogImage?: ReturnType<typeof createCatalogImageSender>;
+  sendProductImage?: ReturnType<typeof createProductImageSender>;
   sendCustomMessage?: SendText;
   sendCustomImage?: SendImage;
   onThinking?: (message: IncomingMessage) => Promise<void>;
@@ -94,6 +96,22 @@ function customerOrderTool(menu: readonly AgentMenuProduct[]) {
   };
 }
 
+function productImageTool(menu: readonly AgentMenuProduct[]) {
+  const imageProducts = menu.filter((product) => product.enabled && product.mediaUrls?.length);
+  return {
+    type: 'function',
+    name: 'send_product_image',
+    description: 'Envía por WhatsApp una foto representativa de un producto cuando el cliente la pida explícitamente. No uses esta herramienta para enviar el menú general.',
+    strict: true,
+    parameters: {
+      type: 'object',
+      properties: { product_code: { type: 'string', enum: imageProducts.map((product) => product.code) } },
+      required: ['product_code'],
+      additionalProperties: false,
+    },
+  };
+}
+
 const humanHandoffTool = {
   type: 'function',
   name: 'request_human_handoff',
@@ -151,7 +169,7 @@ function shouldSendCatalogImage(text: string) {
     /\b(precio(?:s)?|cuanto|cuesta|cuestan|vale|valen|tamano(?:s)?|porcion(?:es)?)\b/.test(normalized);
 }
 
-export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDetails, sendCatalogImage, sendCustomMessage, sendCustomImage, onThinking, createOrder, configuration }: OpenAIAgentOptions): Agent {
+export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDetails, sendCatalogImage, sendProductImage, sendCustomMessage, sendCustomImage, onThinking, createOrder, configuration }: OpenAIAgentOptions): Agent {
   const executeCustomTool = createCustomToolExecutor(db, sendCustomMessage, sendCustomImage);
   return {
     async onIncomingMessage(message: IncomingMessage, signal: AbortSignal, job?: ClaimedAgentJob) {
@@ -222,6 +240,9 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDet
           'Cada vez que el cliente solicite explícitamente el menú, catálogo, precios o tamaños de pasteles, llama a send_catalog_image antes de responder, aunque la imagen ya se haya enviado recientemente. El límite de 24 horas aplica únicamente a envíos proactivos no solicitados por el cliente.',
           'Solo di que la imagen fue enviada si la herramienta devuelve status="sent". Si devuelve already_sent, no la envíes de nuevo y continúa con la respuesta escrita. Si el envío falla o su resultado es unknown, dilo con claridad y comparte el enlace público del menú si está en el documento.',
         ] : ['No envíes imágenes del menú; esa herramienta está deshabilitada.']),
+        ...(sendProductImage && settings?.menuItems.some((product) => product.enabled && product.mediaUrls?.length) ? [
+          'Si el cliente pide una foto de un producto específico, usa send_product_image con el código exacto del catálogo que mejor corresponda. Envía solo la primera foto guardada para ese producto. No inventes ni afirmes que enviaste una foto si la herramienta no devuelve status="sent".',
+        ] : []),
         ...(toolSettings.create_customer_order && createOrder ? [
           'Puedes registrar pedidos aceptados.',
           'Para completar una compra, recopila nombre, productos y cantidades, personalización, fecha y hora de recogida, y cualquier nota necesaria. No ofrezcas domicilio porque no está habilitado.',
@@ -256,9 +277,10 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDet
             store: false,
             instructions,
             input,
-            ...((toolSettings.send_catalog_image && sendCatalogImage) || (toolSettings.create_customer_order && createOrder) || toolSettings.request_human_handoff || settings?.customTools.some((tool) => tool.enabled) ? {
+            ...((toolSettings.send_catalog_image && sendCatalogImage) || (sendProductImage && settings?.menuItems.some((product) => product.enabled && product.mediaUrls?.length)) || (toolSettings.create_customer_order && createOrder) || toolSettings.request_human_handoff || settings?.customTools.some((tool) => tool.enabled) ? {
               tools: [
                 ...(toolSettings.send_catalog_image && sendCatalogImage ? [catalogImageTool] : []),
+                ...(sendProductImage && settings?.menuItems.some((product) => product.enabled && product.mediaUrls?.length) ? [productImageTool(settings.menuItems)] : []),
                 ...(toolSettings.create_customer_order && createOrder ? [customerOrderTool(settings?.menuItems ?? defaultAgentMenu)] : []),
                 ...(toolSettings.request_human_handoff ? [humanHandoffTool] : []),
                 ...(settings?.customTools.filter((tool) => tool.enabled).map(customToolFunction) ?? []),
@@ -309,6 +331,14 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDet
               shouldSendCatalogImage(currentText),
               settings?.menuImageUrl ?? process.env.AGENT_MENU_IMAGE_URL ?? '',
             );
+            outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
+            continue;
+          }
+          if (call.name === 'send_product_image' && sendProductImage) {
+            if (typeof args !== 'object' || args === null || Array.isArray(args) || typeof (args as { product_code?: unknown }).product_code !== 'string') {
+              throw new Error('OpenAI returned invalid send_product_image arguments');
+            }
+            const result = await sendProductImage(job, (args as { product_code: string }).product_code, settings?.menuItems ?? defaultAgentMenu, signal);
             outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
             continue;
           }

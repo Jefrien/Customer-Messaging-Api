@@ -31,6 +31,8 @@ const {
   CRM_ALLOWED_ORIGINS: allowedOrigins = 'capacitor://localhost,https://localhost,http://localhost,http://localhost:5173',
   HOST: host = '127.0.0.1',
   PORT = '3000',
+  AGENT_PRODUCT_MEDIA_DIR: productMediaDirectory,
+  AGENT_PRODUCT_MEDIA_PUBLIC_BASE_URL: productMediaPublicBaseUrl = 'https://crm.dulcetentaciongt.com',
 } = process.env;
 
 if (!verifyToken || !appSecret) {
@@ -91,7 +93,7 @@ const app = buildApp({
   handleEvent: handleWebhookEvent,
 }, true, { reader, contacts, media, token: conversationsToken, auth: staffAuth, send, markRead, agentControl },
 allowedOrigins.split(',').map((origin) => origin.trim()).filter(Boolean),
-{ db, auth: staffAuth, devices: pushDevices, agentConfiguration });
+{ db, auth: staffAuth, devices: pushDevices, agentConfiguration, productMediaDirectory, productMediaPublicBaseUrl });
 
 app.addHook('onClose', async () => { await db.$disconnect(); });
 

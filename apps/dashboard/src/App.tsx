@@ -78,6 +78,15 @@ function Media({ conversationId, message, onOpenImage, onImageLoad }: { conversa
   useEffect(() => {
     let active = true;
     let objectUrl = '';
+    const media = message.payload[message.type];
+    const publicLink = typeof media === 'object' && media !== null && !Array.isArray(media)
+      ? (media as Record<string, unknown>).link
+      : undefined;
+    if (typeof publicLink === 'string' && publicLink.startsWith('https://')) {
+      setUrl(publicLink);
+      setFailed(false);
+      return () => { active = false; };
+    }
     void api.mediaBlob(conversationId, message.wamid).then((blob) => {
       objectUrl = URL.createObjectURL(blob);
       if (active) setUrl(objectUrl);
@@ -131,33 +140,53 @@ function configurationProposalChanges(current: AgentConfiguration, proposed: Age
   return changes;
 }
 
-function MenuProductDrawer({ product, categories, onSave, onDelete, onClose }: {
+function MenuProductDrawer({ product, categories, onSave, onDelete, onClose, onUpload }: {
   product: AgentMenuProduct;
   categories: string[];
-  onSave: (product: AgentMenuProduct) => void;
+  onSave: (product: AgentMenuProduct, originalCode: string) => void;
   onDelete: (code: string) => void;
   onClose: () => void;
+  onUpload: (file: File) => Promise<string>;
 }) {
   const [draft, setDraft] = useState(product);
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [mediaError, setMediaError] = useState('');
   const isNew = !product.code;
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
     window.addEventListener('keydown', closeOnEscape);
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [onClose]);
+  async function uploadMedia(files: FileList | null) {
+    if (!files?.length || uploadingMedia) return;
+    setUploadingMedia(true);
+    setMediaError('');
+    const urls = [...(draft.mediaUrls ?? [])];
+    try {
+      for (const file of Array.from(files)) {
+        if (urls.length >= 8) { setMediaError('Cada producto admite hasta 8 imágenes.'); break; }
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { setMediaError('Usa archivos JPG, PNG o WebP.'); continue; }
+        urls.push(await onUpload(file));
+      }
+      setDraft((current) => ({ ...current, mediaUrls: urls }));
+    } catch (reason) {
+      setMediaError(reason instanceof Error ? reason.message : 'No se pudo subir la imagen.');
+    } finally { setUploadingMedia(false); }
+  }
   return <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <aside className="product-drawer" role="dialog" aria-modal="true" aria-labelledby="product-drawer-title">
       <header><div><span className="eyebrow">{isNew ? 'NUEVO PRODUCTO' : 'EDITAR PRODUCTO'}</span><h2 id="product-drawer-title">{isNew ? 'Agregar producto' : draft.name}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Cerrar"><X size={18} /></button></header>
       <div className="drawer-fields">
         <label className="field-label">Nombre<input maxLength={160} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} autoFocus /></label>
+        <label className="field-label">Código del producto<input maxLength={64} value={draft.code} onChange={(event) => setDraft({ ...draft, code: event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/_+/g, '_').slice(0, 64) })} placeholder="pastel_chocolate_8_porciones" /><small>Identificador único para el agente y los pedidos. Si lo cambias, los nuevos pedidos usarán el nuevo código.</small></label>
         <label className="field-label">Categoría<select value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
         <label className="field-label">Precio base<input type="number" min="0" max="1000000" step="1" value={draft.price} onChange={(event) => setDraft({ ...draft, price: Number(event.target.value) })} /><small>En quetzales. Los extras de pastel se aplican aparte.</small></label>
         <label className="field-label">Tipo<select value={draft.kind} onChange={(event) => setDraft({ ...draft, kind: event.target.value as AgentMenuProduct['kind'] })}><option value="regular">Producto</option><option value="instant">Preparación inmediata</option><option value="cake">Pastel</option></select></label>
+        <div className="product-media-field"><div><b>Fotos del producto</b><small>Se enviará la primera foto cuando el cliente pida verla.</small></div><div className="product-media-grid">{(draft.mediaUrls ?? []).map((url, index) => <div className="product-media-thumb" key={url}><img src={url} alt={`Foto ${index + 1} de ${draft.name || 'producto'}`} /><button type="button" onClick={() => setDraft({ ...draft, mediaUrls: (draft.mediaUrls ?? []).filter((_, itemIndex) => itemIndex !== index) })} aria-label={`Quitar foto ${index + 1}`}><X size={13}/></button></div>)}<label className={`product-media-add ${uploadingMedia ? 'uploading' : ''}`}><input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={uploadingMedia || (draft.mediaUrls ?? []).length >= 8} onChange={(event) => { void uploadMedia(event.currentTarget.files); event.currentTarget.value = ''; }} /><ImageIcon size={19}/><span>{uploadingMedia ? 'Subiendo…' : 'Agregar foto'}</span></label></div>{mediaError && <small className="product-media-error">{mediaError}</small>}</div>
         {draft.kind === 'cake' && <label className="drawer-check"><input type="checkbox" checked={draft.chocolateBreadAllowed} onChange={(event) => setDraft({ ...draft, chocolateBreadAllowed: event.target.checked })} /> Permitir pan de chocolate</label>}
         <label className="drawer-check"><input type="checkbox" checked={draft.enabled} onChange={(event) => setDraft({ ...draft, enabled: event.target.checked })} /> Disponible para el agente</label>
-        {!isNew && <small className="menu-product-code">Código de pedido: {draft.code}</small>}
       </div>
-      <footer>{!isNew && <button type="button" className="drawer-delete" onClick={() => onDelete(draft.code)}>Eliminar producto</button>}<button type="button" className="secondary-button" onClick={onClose}>Cancelar</button><button type="button" className="primary-button" onClick={() => onSave(draft)}>Guardar producto</button></footer>
+      <footer>{!isNew && <button type="button" className="drawer-delete" onClick={() => onDelete(product.code)}>Eliminar producto</button>}<button type="button" className="secondary-button" onClick={onClose}>Cancelar</button><button type="button" className="primary-button" onClick={() => onSave(draft, product.code)}>Guardar producto</button></footer>
     </aside>
   </div>;
 }
@@ -657,26 +686,37 @@ export function App() {
     finally { setRestoringVersion(null); }
   }
 
-  function saveMenuProduct(productDraft: AgentMenuProduct) {
+  function saveMenuProduct(productDraft: AgentMenuProduct, originalCode: string) {
     if (!configurationDraft || !productDraft.name.trim() || !productDraft.category || !Number.isSafeInteger(productDraft.price) || productDraft.price < 0 || productDraft.price > 1_000_000) {
       setError('Revisa el nombre, categoría y precio del producto.');
       return;
     }
-    let code = productDraft.code;
-    if (!code) {
+    let code = productDraft.code.trim();
+    if (!code && !originalCode) {
       const base = productDraft.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48) || 'producto';
       code = `custom_${base}`;
       let suffix = 2;
       while (configurationDraft.menuItems.some((product) => product.code === code)) code = `custom_${base}_${suffix++}`;
     }
+    if (!/^[a-z0-9_]{2,64}$/.test(code)) {
+      setError('El código debe tener entre 2 y 64 caracteres: minúsculas, números y guion bajo.');
+      return;
+    }
+    if (configurationDraft.menuItems.some((product) => product.code === code && product.code !== originalCode)) {
+      setError('Ya existe otro producto con ese código.');
+      return;
+    }
     const product = { ...productDraft, code, name: productDraft.name.trim() };
-    const exists = configurationDraft.menuItems.some((item) => item.code === code);
-    if (!exists && configurationDraft.menuItems.length >= 200) {
+    if (originalCode && !configurationDraft.menuItems.some((item) => item.code === originalCode)) {
+      setError('El producto cambió en otra sesión. Recarga el catálogo antes de guardar.');
+      return;
+    }
+    if (!originalCode && configurationDraft.menuItems.length >= 200) {
       setError('El menú alcanzó el límite de 200 productos.');
       return;
     }
-    setConfigurationDraft({ ...configurationDraft, menuItems: exists
-      ? configurationDraft.menuItems.map((item) => item.code === code ? product : item)
+    setConfigurationDraft({ ...configurationDraft, menuItems: originalCode
+      ? configurationDraft.menuItems.map((item) => item.code === originalCode ? product : item)
       : [...configurationDraft.menuItems, product] });
     setMenuProductEditor(null);
     setNotice('Producto actualizado. Publica los cambios para aplicarlos.');
@@ -745,7 +785,7 @@ export function App() {
     if (!configurationDraft) return;
     setMenuProductEditor({
       code: '', category: configurationDraft.menuCategories[0] ?? '', name: '', price: 0,
-      kind: 'regular', enabled: true, chocolateBreadAllowed: false,
+      kind: 'regular', enabled: true, chocolateBreadAllowed: false, mediaUrls: [],
     });
   }
 
@@ -868,7 +908,7 @@ export function App() {
           <div className="publish-bar menu-publish"><span><ShieldCheck size={15} /> Publicar aplica los cambios al agente y a los pedidos.</span><button type="button" className="primary-button" disabled={savingConfiguration || !configurationDirty} onClick={() => void publishConfiguration()}>{savingConfiguration ? 'Publicando…' : 'Guardar y publicar'}<Check size={16} /></button></div>
         </div>
       </div>}
-      {menuProductEditor && configurationDraft && <MenuProductDrawer key={menuProductEditor.code || 'new-product'} product={menuProductEditor} categories={configurationDraft.menuCategories} onSave={saveMenuProduct} onDelete={removeMenuProduct} onClose={() => setMenuProductEditor(null)} />}
+      {menuProductEditor && configurationDraft && <MenuProductDrawer key={menuProductEditor.code || 'new-product'} product={menuProductEditor} categories={configurationDraft.menuCategories} onSave={saveMenuProduct} onDelete={removeMenuProduct} onClose={() => setMenuProductEditor(null)} onUpload={async (file) => (await api.uploadProductMedia(file)).url} />}
     </section>}
 
     {page === 'settings' && <section className="page-workspace admin-settings-page">

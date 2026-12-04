@@ -25,6 +25,7 @@ interface ConfigurationBody {
     kind: 'cake' | 'regular' | 'instant';
     enabled: boolean;
     chocolateBreadAllowed: boolean;
+    mediaUrls: string[];
   }>;
   menuCategories: string[];
   tools: {
@@ -51,7 +52,7 @@ const bodySchema = {
       maxItems: 200,
       items: {
         type: 'object',
-        required: ['code', 'category', 'name', 'price', 'kind', 'enabled', 'chocolateBreadAllowed'],
+        required: ['code', 'category', 'name', 'price', 'kind', 'enabled', 'chocolateBreadAllowed', 'mediaUrls'],
         properties: {
           code: { type: 'string', minLength: 2, maxLength: 64, pattern: '^[a-z0-9_]+$' },
           category: { type: 'string', minLength: 1, maxLength: 80 },
@@ -60,6 +61,7 @@ const bodySchema = {
           kind: { type: 'string', enum: ['cake', 'regular', 'instant'] },
           enabled: { type: 'boolean' },
           chocolateBreadAllowed: { type: 'boolean' },
+          mediaUrls: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 2048 } },
         },
         additionalProperties: false,
       },
@@ -133,7 +135,7 @@ export const agentConfigurationRoutes: FastifyPluginAsync<ConfigurationRoutesOpt
 
   app.put<{ Body: ConfigurationBody }>(
     '/admin/agent/config',
-    { schema: { body: bodySchema } },
+    { bodyLimit: 4 * 1024 * 1024, schema: { body: bodySchema } },
     async (request, reply) => {
       const token = bearerToken(request.headers.authorization)!;
       const user = await auth.authenticate(token);
