@@ -13,7 +13,14 @@ function executionAction(productCode: string) {
 export function createMetaCatalogProductSender(db: PrismaClient, sendProduct: SendCatalogProduct, catalogId: string) {
   return async (job: ClaimedAgentJob, productCode: string, products: readonly AgentMenuProduct[], signal: AbortSignal) => {
     const product = products.find((item) => item.code === productCode && item.enabled && item.metaProductRetailerId);
-    if (!product?.metaProductRetailerId) return { status: 'unavailable' as const };
+    if (!product?.metaProductRetailerId) {
+      const configured = products.find((item) => item.code === productCode);
+      console.warn('Meta catalog product was not mapped in the CRM configuration', {
+        jobId: String(job.id), productCode, existsInMenu: Boolean(configured), enabled: configured?.enabled ?? false,
+        hasMetaRetailerId: Boolean(configured?.metaProductRetailerId),
+      });
+      return { status: 'unavailable' as const };
+    }
     const identity = resolveConversationIdentity(job.message);
     if (!identity) return { status: 'failed' as const };
     const action = executionAction(product.code);
@@ -36,6 +43,10 @@ export function createMetaCatalogProductSender(db: PrismaClient, sendProduct: Se
     const bodyText = `Te comparto ${product.name} 😊`;
     const result = await sendProduct(identity, catalogId, product.metaProductRetailerId, bodyText, signal);
     if (result.kind === 'rejected') {
+      console.warn('Meta catalog product was rejected for a CRM product mapping', {
+        jobId: String(job.id), productCode, retailerId: product.metaProductRetailerId, catalogId,
+        providerCode: result.providerCode,
+      });
       await db.agentToolExecution.update({ where: { jobId_action: { jobId: job.id, action } }, data: { state: 'REJECTED', providerCode: result.providerCode } });
       return { status: 'failed' as const };
     }

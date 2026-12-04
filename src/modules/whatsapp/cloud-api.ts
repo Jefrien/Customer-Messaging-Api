@@ -20,6 +20,20 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+function metaErrorLogFields(body: unknown) {
+  if (!isObject(body) || !isObject(body.error)) return {};
+  const error = body.error;
+  return {
+    ...(typeof error.code === 'number' ? { providerCode: error.code } : {}),
+    ...(typeof error.error_subcode === 'number' ? { providerSubcode: error.error_subcode } : {}),
+    ...(typeof error.type === 'string' ? { providerType: error.type.slice(0, 120) } : {}),
+    ...(typeof error.message === 'string' ? { providerMessage: error.message.slice(0, 500) } : {}),
+    ...(typeof error.error_user_title === 'string' ? { providerTitle: error.error_user_title.slice(0, 200) } : {}),
+    ...(typeof error.error_user_msg === 'string' ? { providerUserMessage: error.error_user_msg.slice(0, 500) } : {}),
+    ...(typeof error.fbtrace_id === 'string' ? { fbtraceId: error.fbtrace_id.slice(0, 100) } : {}),
+  };
+}
+
 function postMessage(
   request: typeof fetch,
   accessToken: string,
@@ -129,15 +143,29 @@ export function createWhatsAppCatalogProductSender(accessToken: string, request:
       }, signal);
       const body: unknown = await response.json().catch(() => undefined);
       if (!response.ok) {
+        console.warn('Meta catalog product send rejected', {
+          status: response.status, phoneNumberId, catalogId, retailerId,
+          ...metaErrorLogFields(body),
+        });
         if (response.status >= 500) return { kind: 'unknown' };
         const providerCode = isObject(body) && isObject(body.error) && typeof body.error.code === 'number' ? body.error.code : undefined;
         return { kind: 'rejected', providerCode };
       }
       const message: unknown = isObject(body) && Array.isArray(body.messages) ? body.messages[0] : undefined;
       if (isObject(message) && typeof message.id === 'string' && message.id.startsWith('wamid.') && message.id.length <= 512) {
+        console.info('Meta accepted catalog product message', { phoneNumberId, catalogId, retailerId, wamid: message.id });
         return { kind: 'accepted', wamid: message.id };
       }
-    } catch { /* The request may time out after Meta accepts it. */ }
+      console.warn('Meta catalog product send returned an unexpected response', {
+        phoneNumberId, catalogId, retailerId, responseType: isObject(body) ? Object.keys(body).slice(0, 20) : typeof body,
+      });
+    } catch (error) {
+      console.warn('Meta catalog product send request failed before a response was confirmed', {
+        phoneNumberId, catalogId, retailerId,
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      });
+      /* The request may time out after Meta accepts it. */
+    }
     return { kind: 'unknown' };
   };
 }

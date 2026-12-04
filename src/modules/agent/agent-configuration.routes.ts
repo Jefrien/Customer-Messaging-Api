@@ -99,6 +99,22 @@ function bearerToken(authorization: string | undefined) {
   return /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(authorization ?? '')?.[1];
 }
 
+function metaGraphErrorLogFields(body: unknown) {
+  if (typeof body !== 'object' || body === null || !('error' in body)) return {};
+  const error = (body as { error?: unknown }).error;
+  if (typeof error !== 'object' || error === null) return {};
+  const fields = error as Record<string, unknown>;
+  return {
+    ...(typeof fields.code === 'number' ? { providerCode: fields.code } : {}),
+    ...(typeof fields.error_subcode === 'number' ? { providerSubcode: fields.error_subcode } : {}),
+    ...(typeof fields.type === 'string' ? { providerType: fields.type.slice(0, 120) } : {}),
+    ...(typeof fields.message === 'string' ? { providerMessage: fields.message.slice(0, 500) } : {}),
+    ...(typeof fields.error_user_title === 'string' ? { providerTitle: fields.error_user_title.slice(0, 200) } : {}),
+    ...(typeof fields.error_user_msg === 'string' ? { providerUserMessage: fields.error_user_msg.slice(0, 500) } : {}),
+    ...(typeof fields.fbtrace_id === 'string' ? { fbtraceId: fields.fbtrace_id.slice(0, 100) } : {}),
+  };
+}
+
 export const agentConfigurationRoutes: FastifyPluginAsync<ConfigurationRoutesOptions> = async (app, { auth, configuration, db, metaAccessToken, metaCatalogId, paymentDetails }) => {
   app.addHook('onRequest', async (request, reply) => {
     const token = bearerToken(request.headers.authorization);
@@ -192,7 +208,7 @@ export const agentConfigurationRoutes: FastifyPluginAsync<ConfigurationRoutesOpt
     return reply.code(502).send({ message: 'No se pudo completar la simulación.' });
   });
 
-  app.get('/admin/meta/catalog-products', async (_request, reply) => {
+  app.get('/admin/meta/catalog-products', async (request, reply) => {
     if (!metaAccessToken || !metaCatalogId || !/^\d+$/.test(metaCatalogId)) {
       return reply.code(503).send({ message: 'Configura META_ACCESS_TOKEN y META_CATALOG_ID en el servidor para consultar el catálogo de Meta.' });
     }
@@ -203,10 +219,12 @@ export const agentConfigurationRoutes: FastifyPluginAsync<ConfigurationRoutesOpt
     try {
       for (let page = 0; page < 20 && products.length < 2000; page += 1) {
         const response = await fetch(url, { headers: { Authorization: `Bearer ${metaAccessToken}` }, redirect: 'error', signal: AbortSignal.timeout(10_000) });
-        const body: unknown = await response.json();
+        const body: unknown = await response.json().catch(() => undefined);
         if (!response.ok || typeof body !== 'object' || body === null || !('data' in body) || !Array.isArray(body.data)) {
+          request.log.warn({ catalogId: metaCatalogId, status: response.status, ...metaGraphErrorLogFields(body) }, 'Meta catalog product listing failed');
           return reply.code(502).send({ message: 'Meta no pudo devolver los productos del catálogo. Revisa el catálogo, token y permisos.' });
         }
+        const receivedCount = body.data.length;
         for (const item of body.data as Array<Record<string, unknown>>) {
           if (typeof item.retailer_id !== 'string' || typeof item.name !== 'string') continue;
           products.push({ retailer_id: item.retailer_id, name: item.name,
@@ -216,7 +234,11 @@ export const agentConfigurationRoutes: FastifyPluginAsync<ConfigurationRoutesOpt
             ...(typeof item.availability === 'string' ? { availability: item.availability } : {}) });
         }
         const next = (body as { paging?: { next?: unknown } }).paging?.next;
-        if (typeof next !== 'string') break;
+        if (typeof next !== 'string') {
+          request.log.info({ catalogId: metaCatalogId, page, receivedCount, usableCount: products.length,
+            productSamples: products.slice(0, 40).map((product) => ({ retailerId: product.retailer_id, name: product.name, hasImage: Boolean(product.image_url), availability: product.availability ?? null })) }, 'Meta catalog products fetched');
+          break;
+        }
         const nextUrl = new URL(next);
         if (nextUrl.protocol !== 'https:' || nextUrl.hostname !== 'graph.facebook.com') break;
         url = nextUrl;
@@ -224,6 +246,7 @@ export const agentConfigurationRoutes: FastifyPluginAsync<ConfigurationRoutesOpt
       products.sort((a, b) => a.name.localeCompare(b.name, 'es'));
       return { catalogId: metaCatalogId, products };
     } catch {
+      request.log.warn({ catalogId: metaCatalogId, error: 'Meta catalog request failed or timed out' }, 'Meta catalog product listing failed');
       return reply.code(502).send({ message: 'No se pudo conectar con el catálogo de Meta. Intenta sincronizar de nuevo.' });
     }
   });

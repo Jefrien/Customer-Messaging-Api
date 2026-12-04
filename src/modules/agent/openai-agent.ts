@@ -202,6 +202,13 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDet
       if (!identity || !currentText) return;
 
       const settings = await configuration?.get();
+      const normalizedText = currentText.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+      if (/\b(foto|fotos|imagen|imagenes|mandame|envia|muestra)\b/.test(normalizedText)) {
+        console.info('Agent product photo request evaluated', {
+          metaProductSenderConfigured: Boolean(sendMetaCatalogProduct),
+          linkedMetaProductCount: settings?.menuItems.filter((product) => product.enabled && product.metaProductRetailerId).length ?? 0,
+        });
+      }
       const activeApiKey = await configuration?.getOpenAiApiKey() ?? apiKey ?? process.env.OPENAI_API_KEY;
       if (!activeApiKey) throw new Error('Configure the OpenAI API key in the admin settings');
       const toolSettings = settings?.tools ?? {

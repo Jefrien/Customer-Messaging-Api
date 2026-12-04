@@ -93,6 +93,11 @@ const sendProductImage = sendCloudImage ? createProductImageSender(db, sendCloud
 const sendMetaProduct = sendCloudText && metaCatalogId && /^\d+$/.test(metaCatalogId)
   ? createMetaCatalogProductSender(db, createWhatsAppCatalogProductSender(metaAccessToken!, fetch), metaCatalogId)
   : undefined;
+console.info('Meta catalog product sender configuration', {
+  accessTokenConfigured: Boolean(metaAccessToken),
+  catalogIdConfigured: Boolean(metaCatalogId && /^\d+$/.test(metaCatalogId)),
+  senderConfigured: Boolean(sendMetaProduct),
+});
 const createOrder = createCustomerOrder(db);
 const agentControl = createConversationAgentControl(db);
 const shutdown = new AbortController();
