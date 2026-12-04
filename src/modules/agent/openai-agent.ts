@@ -117,12 +117,32 @@ export function productImageTool(menu: readonly AgentMenuProduct[]) {
 
 export function metaCatalogProductTool(menu: readonly AgentMenuProduct[]) {
   const linked = menu.filter((product) => product.enabled && product.metaProductRetailerId);
+  const productChoices = linked.map((product) => `${product.code} = ${product.name}`).join('; ');
   return {
     type: 'function', name: 'send_meta_catalog_product',
-    description: 'Envía al cliente la ficha nativa de un producto desde el catálogo Meta conectado a WhatsApp. Elige el código CRM que corresponde al producto solicitado.',
+    description: `Envía al cliente la ficha nativa del producto solicitado desde el catálogo Meta conectado a WhatsApp. Elige exactamente el producto que el cliente nombró; no selecciones otro por el contexto anterior. Productos vinculados: ${productChoices}.`,
     strict: true,
-    parameters: { type: 'object', properties: { product_code: { type: 'string', enum: linked.map((product) => product.code) } }, required: ['product_code'], additionalProperties: false },
+    parameters: { type: 'object', properties: { product_code: { type: 'string', description: 'Código del producto vinculado cuyo nombre coincide con lo que pidió el cliente.', enum: linked.map((product) => product.code) } }, required: ['product_code'], additionalProperties: false },
   };
+}
+
+function normalizeProductText(value: string) {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
+}
+
+function resolveExplicitMetaProductCode(requestText: string, selectedCode: string, menu: readonly AgentMenuProduct[]) {
+  const linked = menu.filter((product) => product.enabled && product.metaProductRetailerId);
+  const normalizedRequest = normalizeProductText(requestText);
+  const productTokens = linked.map((product) => ({
+    product,
+    tokens: normalizeProductText(product.name).match(/[a-z0-9]+/g)?.filter((token) => token.length >= 5) ?? [],
+  }));
+  const explicitMatches = productTokens.flatMap(({ product, tokens }) => {
+    const uniqueTokens = tokens.filter((token) => productTokens.filter((entry) => entry.tokens.includes(token)).length === 1);
+    return uniqueTokens.some((token) => normalizedRequest.includes(token)) ? [product] : [];
+  });
+  const uniqueMatches = [...new Map(explicitMatches.map((product) => [product.code, product])).values()];
+  return uniqueMatches.length === 1 ? uniqueMatches[0]!.code : selectedCode;
 }
 
 const humanHandoffTool = {
@@ -345,7 +365,15 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDet
             if (typeof args !== 'object' || args === null || Array.isArray(args) || typeof (args as { product_code?: unknown }).product_code !== 'string') {
               throw new Error('OpenAI returned invalid send_meta_catalog_product arguments');
             }
-            const result = await sendMetaCatalogProduct(job, (args as { product_code: string }).product_code, settings?.menuItems ?? defaultAgentMenu, signal);
+            const menu = settings?.menuItems ?? defaultAgentMenu;
+            const selectedCode = (args as { product_code: string }).product_code;
+            const productCode = resolveExplicitMetaProductCode(currentText, selectedCode, menu);
+            if (productCode !== selectedCode) {
+              console.info('Agent Meta product selection aligned with the customer request', {
+                jobId: String(job.id), selectedCode, resolvedCode: productCode,
+              });
+            }
+            const result = await sendMetaCatalogProduct(job, productCode, menu, signal);
             outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
             continue;
           }
