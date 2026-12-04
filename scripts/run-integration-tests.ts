@@ -15,6 +15,10 @@ if (parsedUrl.protocol !== 'mysql:' || !databaseName.toLowerCase().endsWith('_te
 
 const environment = { ...process.env, DATABASE_URL: databaseUrl };
 const prismaCli = resolve('node_modules/prisma/build/index.js');
+const generation = spawnSync(process.execPath, [prismaCli, 'generate'], { env: environment, stdio: 'inherit' });
+if (generation.error) throw generation.error;
+if (generation.status !== 0) process.exit(generation.status ?? 1);
+
 const migration = spawnSync(process.execPath, [prismaCli, 'migrate', 'deploy'], { env: environment, stdio: 'inherit' });
 if (migration.error) throw migration.error;
 if (migration.status !== 0) process.exit(migration.status ?? 1);
