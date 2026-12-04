@@ -6,11 +6,13 @@
     "dev": "node --env-file-if-exists=.env --watch src/server.ts",
     "build": "prisma generate && tsc",
     "start": "node --env-file-if-exists=.env dist/server.js",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit -p tsconfig.test.json",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "worker": "node --env-file-if-exists=.env dist/worker.js",
-    "auth:create-admin": "node --env-file-if-exists=.env src/scripts/create-admin.ts"
+    "auth:create-admin": "node --env-file-if-exists=.env src/scripts/create-admin.ts",
+    "test": "node --test tests/*.test.ts",
+    "test:integration": "node scripts/run-integration-tests.ts"
   },
   "keywords": [],
   "author": "",

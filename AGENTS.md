@@ -2,22 +2,26 @@
 
 ## Project Structure
 
-This Node.js package is in its initial scaffold. The root `package.json` declares Fastify, enables ES modules, and names `index.js` as the entry point. The entry point and directories for source modules, tests, and static assets have yet to be added. Keep dependency changes in `package.json` and `pnpm-lock.yaml`, and leave the generated `node_modules/` directory out of commits.
+The API and worker are TypeScript ES modules under `src/`, grouped by domain in `src/modules/`. The Prisma schema and MySQL migrations live in `prisma/`. The React dashboard and Capacitor mobile client are separate Vite apps in `apps/dashboard/` and `apps/mobile/`. Backend unit tests are in `tests/`; they use Node's built-in test runner and run against fakes rather than production services.
 
 ## Development Commands
 
-- Use pnpm `12.25.1`, the version pinned in `package.json`.
-- Run `pnpm install` to install dependencies and update the lockfile. The current lockfile is missing the Fastify dependency declared in the manifest, so review the resulting diff before committing.
-- Run `node --check path/to/file.js` to check JavaScript syntax while adding source files. Build, start, and development scripts have yet to be defined.
+- Use pnpm `12.25.1`, pinned in `package.json`.
+- `pnpm install --frozen-lockfile` installs the API dependencies.
+- `pnpm dev` runs the API locally; `pnpm worker` starts the background worker.
+- `pnpm build` generates Prisma Client and compiles the API.
+- `pnpm --dir apps/dashboard dev` and `pnpm --dir apps/mobile dev` start the respective Vite apps.
+- `pnpm --dir apps/dashboard build` and `pnpm --dir apps/mobile build` create production bundles.
+- `pnpm db:migrate` applies pending MySQL migrations.
 
-## Coding Style and Naming
+## Coding Style
 
-Use ES module syntax with `import` and `export`. For new JavaScript, use two-space indentation, camelCase for functions and variables, and kebab-case for module filenames, such as `webhook-handler.js`. The scaffold has no configured formatter or linter.
+Use TypeScript with ES module `import`/`export`, strict typing, two-space indentation, camelCase for variables/functions, and kebab-case module filenames. Keep business logic in domain services and HTTP concerns in routes/controllers. Avoid logging secrets or customer message contents.
 
 ## Testing
 
-The current `pnpm test` script exits with a placeholder error. The project has yet to adopt a test framework or coverage threshold. When adding application behavior, include focused tests for successful requests and relevant failure cases. Use descriptive filenames such as `webhook-handler.test.js` and document how to run the tests when introducing a runner.
+Run `pnpm test` for unit tests and `pnpm typecheck` to type-check source, tests, and scripts. `pnpm test:integration` applies migrations and runs MySQL integration tests; set `TEST_DATABASE_URL` to a dedicated database ending in `_test`. Tests use `node:test` and live in `tests/*.test.ts`. Keep Meta/OpenAI calls out of tests; use fakes for unit coverage and a disposable MariaDB database for integration coverage. The deploy workflow runs all checks before publishing.
 
 ## Commits and Pull Requests
 
-Git history is unavailable in this checkout. Use concise, imperative commit subjects, such as `Add webhook request validation`. In pull requests, describe the behavior change and how you verified it. Link the relevant issue when available and include screenshots for visible changes.
+Use concise, imperative commit subjects, such as `Add webhook request validation`. Describe behavior changes and verification in pull requests, link related issues when available, and include screenshots for visible UI changes. Never commit `.env`, credentials, or generated `node_modules/` content.
