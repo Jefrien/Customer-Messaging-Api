@@ -8,7 +8,10 @@ import { Button } from './components/ui/button';
 
 type StaffUser = { id: string; email: string; role: 'ADMIN' };
 type WorkspaceView = 'inbox' | 'orders' | 'pipeline';
-const stages: Array<{ id: PipelineStage; label: string }> = [{id:'NEW',label:'Nuevo'},{id:'IN_PROGRESS',label:'En conversación'},{id:'QUOTED',label:'Cotización enviada'},{id:'WAITING_CUSTOMER',label:'Esperando respuesta'},{id:'ORDER_DRAFT',label:'Pedido en borrador'},{id:'WON',label:'Ganado / registrado'},{id:'LOST',label:'Perdido'}];
+type PipelineStatusFilter = 'active' | 'lost' | 'won' | 'all';
+type PipelinePeriodFilter = '1' | '7' | '30' | 'all';
+const stages: Array<{ id: PipelineStage; label: string }> = [{id:'IN_PROGRESS',label:'En conversación'},{id:'QUOTED',label:'Cotización enviada'},{id:'WAITING_CUSTOMER',label:'Esperando respuesta'},{id:'ORDER_DRAFT',label:'Pedido en borrador'},{id:'WON',label:'Ganado / registrado'},{id:'LOST',label:'Perdido'}];
+const activeStages: PipelineStage[] = ['IN_PROGRESS','QUOTED','WAITING_CUSTOMER','ORDER_DRAFT'];
 const lostReasons: Array<{id: PipelineLostReason;label:string}> = [{id:'NO_RESPONSE',label:'Dejó de responder'},{id:'PRICE',label:'Precio'},{id:'DATE_UNAVAILABLE',label:'Fecha no disponible'},{id:'BOUGHT_ELSEWHERE',label:'Compró en otro lugar'},{id:'NOT_INTERESTED',label:'Ya no le interesa'},{id:'OTHER',label:'Otro motivo'}];
 
 function orderDate(value: string) {
@@ -197,6 +200,9 @@ export function App() {
   const [activities, setActivities] = useState<ConversationActivity[]>([]);
   const [pipelineCards, setPipelineCards] = useState<PipelineCard[]>([]);
   const [pipelineLoading, setPipelineLoading] = useState(false);
+  const [pipelineHasMore, setPipelineHasMore] = useState(false);
+  const [pipelineStatusFilter, setPipelineStatusFilter] = useState<PipelineStatusFilter>('active');
+  const [pipelinePeriodFilter, setPipelinePeriodFilter] = useState<PipelinePeriodFilter>('7');
   const [lostTarget, setLostTarget] = useState<PipelineCard | null>(null);
   const [lostReason, setLostReason] = useState<PipelineLostReason>('NO_RESPONSE');
   const [messageCursor, setMessageCursor] = useState<string | null>(null);
@@ -236,6 +242,17 @@ export function App() {
   }, [imagePreviewUrl]);
 
   const selected = conversations.find((item) => item.id === selectedId) ?? null;
+  const pipelineCutoff = pipelinePeriodFilter === 'all' ? 0 : Date.now() - Number(pipelinePeriodFilter) * 24 * 60 * 60 * 1000;
+  const visiblePipelineCards = pipelineCards.filter((item) => {
+    if (item.stage === 'NEW') return false;
+    if (pipelineStatusFilter === 'active' && !activeStages.includes(item.stage)) return false;
+    if (pipelineStatusFilter === 'lost' && item.stage !== 'LOST') return false;
+    if (pipelineStatusFilter === 'won' && item.stage !== 'WON') return false;
+    return pipelineCutoff === 0 || Date.parse(item.updatedAt) >= pipelineCutoff;
+  }).sort((a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt));
+  const visiblePipelineStages = pipelineStatusFilter === 'active' ? stages.filter((stage) => activeStages.includes(stage.id))
+    : pipelineStatusFilter === 'lost' ? stages.filter((stage) => stage.id === 'LOST')
+      : pipelineStatusFilter === 'won' ? stages.filter((stage) => stage.id === 'WON') : stages;
   const visibleConversations = useMemo(() => conversations.filter((item) => {
     const label = item.displayName || item.peerPhone || item.peerUserId || 'Contacto';
     const matchesSearch = `${label} ${messageText(item.latestMessage)}`.toLowerCase().includes(search.toLowerCase());
@@ -257,7 +274,7 @@ export function App() {
 
   const loadPipeline = useCallback(async () => {
     setPipelineLoading(true);
-    try { setPipelineCards((await api.pipeline()).items); }
+    try { const result = await api.pipeline(); setPipelineCards(result.items); setPipelineHasMore(result.hasMore); }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo cargar el pipeline'); }
     finally { setPipelineLoading(false); }
   }, []);
@@ -573,7 +590,7 @@ export function App() {
     </aside>
 
     <section className="chat-panel">
-      {workspaceView === 'pipeline' ? <section className="pipeline-view"><header className="orders-header"><div><span className="eyebrow">SEGUIMIENTO COMERCIAL</span><h1>Pipeline</h1><p>Mueve las conversaciones por su etapa de atención.</p></div></header>{pipelineLoading ? <div className="orders-empty">Cargando pipeline…</div> : <div className="pipeline-mobile-columns">{stages.map((stage) => { const cards = pipelineCards.filter((item) => item.stage === stage.id); return <section className="pipeline-mobile-column" key={stage.id}><header><b>{stage.label}</b><span>{cards.length}</span></header>{cards.map((card) => <article className="pipeline-mobile-card" key={card.id}><button onClick={() => openPipelineCard(card)}><b>{card.displayName}</b><span>{card.peerPhone || card.peerUserId || 'WhatsApp'}</span><small>{messageText(card.latestMessage)}</small></button><select value={card.stage} aria-label={`Etapa de ${card.displayName}`} onChange={(event) => { const next = event.target.value as PipelineStage; if (next === 'LOST') setLostTarget(card); else void movePipeline(card.id, next); }}>{stages.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></article>)}{cards.length === 0 && <small>Sin oportunidades</small>}</section>; })}</div>}</section> : workspaceView === 'orders' ? <OrdersView view={orderView} orders={orders} loading={loadingOrders} registeringOrderId={registeringOrderId} onViewChange={(view) => setOrderView(view)} onRegister={(order) => void registerOrder(order)} /> : !selected ? <div className="welcome-panel"><div className="welcome-art"><div className="art-orbit orbit-one"/><div className="art-orbit orbit-two"/><div className="art-center"><span>dt</span><Sparkles size={22}/></div><div className="art-bubble bubble-one">Hola ✨</div><div className="art-bubble bubble-two"><CheckCheck size={15}/> Entregado</div></div><p className="eyebrow">ATENCIÓN CON CARIÑO</p><h2>Tus conversaciones,<br/><em>listas para continuar.</em></h2><p>Selecciona un chat de la bandeja y sigue la conversación desde aquí.</p><div className="welcome-stats"><div><strong>{conversations.length}</strong><span>conversaciones</span></div><i/><div><strong>{conversations.filter((item) => item.unread).length}</strong><span>por atender</span></div></div></div> : <>
+      {workspaceView === 'pipeline' ? <section className="pipeline-view"><header className="orders-header"><div><span className="eyebrow">SEGUIMIENTO COMERCIAL</span><h1>Pipeline</h1><p>Oportunidades que ya están en atención.</p></div></header><div className="pipeline-toolbar-mobile"><div className="pipeline-view-tabs" role="tablist" aria-label="Tipo de oportunidades">{([['active','Activas'],['lost','Perdidas'],['won','Ganadas'],['all','Todas']] as const).map(([key,label]) => <button key={key} className={pipelineStatusFilter === key ? 'active' : ''} onClick={() => setPipelineStatusFilter(key)}>{label}</button>)}</div><label>Actividad<select value={pipelinePeriodFilter} onChange={(event) => setPipelinePeriodFilter(event.target.value as PipelinePeriodFilter)}><option value="1">Hoy</option><option value="7">7 días</option><option value="30">30 días</option><option value="all">Todo</option></select></label></div>{pipelineHasMore && <p className="pipeline-limit-note">Mostrando hasta 500 conversaciones recientes.</p>}{pipelineLoading ? <div className="orders-empty">Cargando pipeline…</div> : <div className="pipeline-mobile-columns">{visiblePipelineStages.map((stage) => { const cards = visiblePipelineCards.filter((item) => item.stage === stage.id); return <section className="pipeline-mobile-column" key={stage.id}><header><b>{stage.label}</b><span>{cards.length}</span></header>{cards.map((card) => <article className="pipeline-mobile-card" key={card.id}><button onClick={() => openPipelineCard(card)}><b>{card.displayName}</b><span>{card.peerPhone || card.peerUserId || 'WhatsApp'}</span><small>{messageText(card.latestMessage)}</small></button>{card.stage === 'LOST' && card.lostReason && <small className="pipeline-lost-reason">{lostReasons.find((reason) => reason.id === card.lostReason)?.label}</small>}<select value={card.stage} aria-label={`Etapa de ${card.displayName}`} onChange={(event) => { const next = event.target.value as PipelineStage; if (next === 'LOST') setLostTarget(card); else void movePipeline(card.id, next); }}>{stages.filter((item) => item.id !== 'LOST' || card.stage === 'LOST').map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></article>)}{cards.length === 0 && <small>Sin oportunidades</small>}</section>; })}</div>}</section> : workspaceView === 'orders' ? <OrdersView view={orderView} orders={orders} loading={loadingOrders} registeringOrderId={registeringOrderId} onViewChange={(view) => setOrderView(view)} onRegister={(order) => void registerOrder(order)} /> : !selected ? <div className="welcome-panel"><div className="welcome-art"><div className="art-orbit orbit-one"/><div className="art-orbit orbit-two"/><div className="art-center"><span>dt</span><Sparkles size={22}/></div><div className="art-bubble bubble-one">Hola ✨</div><div className="art-bubble bubble-two"><CheckCheck size={15}/> Entregado</div></div><p className="eyebrow">ATENCIÓN CON CARIÑO</p><h2>Tus conversaciones,<br/><em>listas para continuar.</em></h2><p>Selecciona un chat de la bandeja y sigue la conversación desde aquí.</p><div className="welcome-stats"><div><strong>{conversations.length}</strong><span>conversaciones</span></div><i/><div><strong>{conversations.filter((item) => item.unread).length}</strong><span>por atender</span></div></div></div> : <>
         <header className="chat-header">
           <Button variant="ghost" size="icon" className="back-button" aria-label="Volver a la bandeja" onClick={() => setSelectedId(null)}><ChevronLeft size={22}/></Button>
           <div className="avatar avatar-chat">{initials(selected.displayName || selected.peerPhone || selected.peerUserId || 'C')}</div>
