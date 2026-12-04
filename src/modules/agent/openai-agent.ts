@@ -117,7 +117,7 @@ export function productImageTool(menu: readonly AgentMenuProduct[]) {
 
 export function metaCatalogProductTool(menu: readonly AgentMenuProduct[]) {
   const linked = menu.filter((product) => product.enabled && product.metaProductRetailerId);
-  const productChoices = linked.map((product) => `${product.code} = ${product.name}`).join('; ');
+  const productChoices = linked.map((product) => `${product.code} = ${product.name} (Q${product.price})`).join('; ');
   return {
     type: 'function', name: 'send_meta_catalog_product',
     description: `Envía al cliente la ficha nativa del producto solicitado desde el catálogo Meta conectado a WhatsApp. Elige exactamente el producto que el cliente nombró; no selecciones otro por el contexto anterior. Productos vinculados: ${productChoices}.`,
