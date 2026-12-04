@@ -263,7 +263,34 @@ export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> =
         lostReason: request.body.lostReason as typeof pipelineLostReasons[number] | null,
         note: request.body.note,
       });
+      if (request.body.stage === 'PERSONAL' && agentControl) {
+        await agentControl.setPermanentlyDisabled(identity, true);
+      }
       return { ...result, stageLabel: pipelineStageLabels[request.body.stage] };
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    '/conversations/:id/pipeline',
+    { schema: { params: conversationParams } },
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ message: 'Conversation pipeline is not configured' });
+      const identity = parseConversationId(request.params.id);
+      if (!identity || !await reader.exists(identity)) return reply.code(404).send({ message: 'Conversation not found' });
+      const threadKey = conversationKey(identity);
+      const entry = await db.conversationPipelineEntry.findUnique({ where: { threadKey }, select: { stage: true } });
+      if (!entry) return reply.code(404).send({ message: 'Pipeline opportunity not found' });
+      await db.$transaction(async (tx) => {
+        await tx.conversationPipelineEntry.delete({ where: { threadKey } });
+        await tx.conversationActivity.create({
+          data: {
+            threadKey, actor: 'STAFF', event: 'PIPELINE_ENTRY_REMOVED',
+            summary: 'El equipo quitó esta oportunidad del pipeline. La conversación y sus mensajes se conservaron.',
+            details: { previousStage: entry.stage },
+          },
+        });
+      });
+      return reply.code(204).send();
     },
   );
 

@@ -45,6 +45,7 @@ interface OpenAIAgentOptions {
   createOrder?: ReturnType<typeof createCustomerOrder>;
   configuration?: AgentConfigurationStore;
   movePipeline?: ReturnType<typeof createConversationPipelineService>['move'];
+  markConversationPersonal?: ReturnType<typeof createConversationPipelineService>['markPersonal'];
 }
 
 const catalogImageTool = {
@@ -295,7 +296,7 @@ export function createAgentTools(settings: AgentConfigurationData, capabilities:
   return tools;
 }
 
-export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDetails, sendCatalogImage, sendProductImage, sendMetaCatalogProduct, sendCustomMessage, sendCustomImage, onThinking, createOrder, configuration, movePipeline }: OpenAIAgentOptions): Agent {
+export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDetails, sendCatalogImage, sendProductImage, sendMetaCatalogProduct, sendCustomMessage, sendCustomImage, onThinking, createOrder, configuration, movePipeline, markConversationPersonal }: OpenAIAgentOptions): Agent {
   const executeCustomTool = createCustomToolExecutor(db, sendCustomMessage, sendCustomImage);
   return {
     async onIncomingMessage(message: IncomingMessage, signal: AbortSignal, job?: ClaimedAgentJob) {
@@ -361,6 +362,54 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDet
           if (!text) return [];
           return [{ role: row.origin === 'CUSTOMER' ? 'user' as const : 'assistant' as const, content: text }];
         });
+
+        if (markConversationPersonal && history.length > 0) {
+          const classifierStartedAt = Date.now();
+          let personalClassification: { confidence: number | null; isPersonal: boolean } | undefined;
+          trace.add({ event: 'personal_intent.check', level: 'INFO', summary: 'Evaluando si la conversación es personal', details: { historyMessages: history.length } });
+          try {
+            const classificationResponse = await fetch('https://api.openai.com/v1/responses', {
+              method: 'POST',
+              signal,
+              headers: { Authorization: `Bearer ${activeApiKey}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                model: settings?.model ?? model,
+                reasoning: { effort: 'none' },
+                max_output_tokens: 100,
+                store: false,
+                instructions: 'Clasifica la intención del mensaje más reciente usando los mensajes anteriores como contexto. PERSONAL incluye conversaciones privadas/sociales/familiares y mensajes de personas que claramente no escriben como clientes de la pastelería: preguntar si estás en casa, invitar a salir, hablar de familia/planes personales, “soy la maestra de Melany”, o proveedores que ofrecen insumos/productos al negocio (por ejemplo, alguien que ofrece fresas para el viernes). BUSINESS solo cuando la persona busca comprar, cotizar, consultar disponibilidad, menú, horario, ubicación, pedido o soporte de Mi Dulce Tentación. Un saludo por sí solo es ambiguo y debe ser BUSINESS; no infieras por el tono familiar ni por usar “vos”. Si existe duda razonable, elige BUSINESS. Responde únicamente JSON válido: {"intent":"PERSONAL"|"BUSINESS","confidence":0.0}. Solo usa PERSONAL con confianza >= 0.9.',
+                input: [...history, { role: 'user', content: `Mensaje entrante actual a clasificar: ${currentText}` }],
+              }),
+            });
+            if (!classificationResponse.ok) throw new Error(`OpenAI intent classifier returned HTTP ${classificationResponse.status}`);
+            const classificationResult = await classificationResponse.json() as OpenAIResponse;
+            const classificationText = classificationResult.output
+              ?.filter((item) => item.type === 'message')
+              .flatMap((item) => item.content ?? [])
+              .filter((item) => item.type === 'output_text' && typeof item.text === 'string')
+              .map((item) => item.text)
+              .join('') ?? '';
+            const parsedClassification = JSON.parse(classificationText.match(/\{[\s\S]*\}/)?.[0] ?? '{}') as { intent?: unknown; confidence?: unknown };
+            const isPersonal = parsedClassification.intent === 'PERSONAL' && typeof parsedClassification.confidence === 'number' && parsedClassification.confidence >= 0.9;
+            personalClassification = { isPersonal, confidence: typeof parsedClassification.confidence === 'number' ? parsedClassification.confidence : null };
+            trace.add({
+              event: 'personal_intent.result', level: 'INFO',
+              summary: isPersonal ? 'Se detectó una conversación personal' : 'La conversación continúa con el agente',
+              details: { intent: isPersonal ? 'PERSONAL' : 'BUSINESS', confidence: parsedClassification.confidence ?? null, durationMs: Date.now() - classifierStartedAt },
+            });
+          } catch (error) {
+            trace.add({
+              event: 'personal_intent.error', level: 'WARNING',
+              summary: 'No se pudo clasificar la intención; continúa el flujo normal del agente',
+              details: { message: error instanceof Error ? error.message.slice(0, 180) : 'Error desconocido' },
+            });
+          }
+          if (personalClassification?.isPersonal) {
+            await markConversationPersonal(identity);
+            trace.add({ event: 'agent.disabled_personal', level: 'WARNING', summary: 'Conversación movida a Personal / Familiar y agente desactivado permanentemente' });
+            return;
+          }
+        }
 
         const promptCapabilities = {
           sendCatalogImage: Boolean(toolSettings.send_catalog_image && sendCatalogImage),

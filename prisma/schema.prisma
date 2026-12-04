@@ -135,6 +135,7 @@ enum ConversationPipelineStage {
   ORDER_DRAFT
   WON
   LOST
+  PERSONAL
 }
 
 model ConversationPipelineEntry {

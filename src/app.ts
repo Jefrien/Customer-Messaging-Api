@@ -13,6 +13,7 @@ import { agentConfigurationRoutes } from './modules/agent/agent-configuration.ro
 import { agentAdminRoutes } from './modules/agent/agent-admin.routes.ts';
 import type { AgentConfigurationStore } from './modules/agent/agent-configuration.ts';
 import { productMediaRoutes } from './modules/agent/product-media.routes.ts';
+import { dashboardStatsRoutes } from './modules/analytics/dashboard-stats.routes.ts';
 
 export interface AdminRoutesOptions {
   db: PrismaClient;
@@ -65,6 +66,7 @@ export function buildApp(options: WhatsAppOptions, logger = false, conversations
     app.register(conversationRoutes, conversations);
   }
   if (admin) {
+    app.register(dashboardStatsRoutes, { db: admin.db, auth: admin.auth });
     app.register(ordersRoutes, { db: admin.db, auth: admin.auth });
     app.register(notificationsRoutes, { devices: admin.devices, auth: admin.auth });
     app.register(agentConfigurationRoutes, { auth: admin.auth, configuration: admin.agentConfiguration, db: admin.db, metaAccessToken: admin.metaAccessToken, metaCatalogId: admin.metaCatalogId, paymentDetails: admin.paymentDetails });

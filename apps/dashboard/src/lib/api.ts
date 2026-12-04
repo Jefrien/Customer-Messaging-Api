@@ -41,7 +41,7 @@ export interface Conversation {
   agentStatus: AgentState | null;
   pipelineStage: PipelineStage;
 }
-export type PipelineStage = 'NEW' | 'IN_PROGRESS' | 'QUOTED' | 'WAITING_CUSTOMER' | 'ORDER_DRAFT' | 'WON' | 'LOST';
+export type PipelineStage = 'NEW' | 'IN_PROGRESS' | 'QUOTED' | 'WAITING_CUSTOMER' | 'ORDER_DRAFT' | 'WON' | 'LOST' | 'PERSONAL';
 export type PipelineLostReason = 'NO_RESPONSE' | 'PRICE' | 'DATE_UNAVAILABLE' | 'BOUGHT_ELSEWHERE' | 'NOT_INTERESTED' | 'OTHER';
 export interface PipelineCard extends Conversation {
   stage: PipelineStage;
@@ -132,6 +132,14 @@ export interface AgentTestModeSettings { enabled: boolean; phoneNumber: string }
 export type AgentConfigurationInput = Pick<AgentConfiguration, 'model' | 'instructions' | 'operationalRules' | 'knowledge' | 'menuImageUrl' | 'menuItems' | 'menuCategories' | 'tools' | 'customTools'>;
 export interface AdminAssistantMessage { role: 'user' | 'assistant'; content: string }
 export interface MetaCatalogProduct { retailer_id: string; name: string; image_url?: string; price?: string; currency?: string; availability?: string }
+export interface DashboardStats {
+  range: { days: number; from: string; to: string };
+  conversations: number;
+  messages: { incoming: number; agent: number; human: number };
+  responseTime: { agentAverageSeconds: number | null; humanAverageSeconds: number | null };
+  pipeline: Record<'IN_PROGRESS' | 'QUOTED' | 'WAITING_CUSTOMER' | 'ORDER_DRAFT' | 'WON' | 'LOST' | 'PERSONAL', number>;
+  orders: Record<'PLACED' | 'PENDING_PAYMENT' | 'NEEDS_HUMAN' | 'CANCELLED', number> & { registered: number; lostOpportunities: number };
+}
 
 export function readSession() { return window.sessionStorage.getItem(sessionStorageKey); }
 export function storeSession(token: string) { window.sessionStorage.setItem(sessionStorageKey, token); }
@@ -163,9 +171,11 @@ export const api = {
   messages: (id: string, cursor?: string) => request<ApiPage<ConversationMessage>>(`/conversations/${encodeURIComponent(id)}/messages?limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
   activities: (id: string) => request<ApiPage<ConversationActivity>>(`/conversations/${encodeURIComponent(id)}/activities?limit=100`),
   pipeline: () => request<{ items: PipelineCard[]; hasMore: boolean }>('/pipeline'),
+  dashboardStats: (days: 7 | 30 | 90 = 30) => request<DashboardStats>(`/dashboard/stats?days=${days}`),
   movePipeline: (id: string, stage: PipelineStage, lostReason: PipelineLostReason | null = null) => request<{ status: string; stage: PipelineStage }>(`/conversations/${encodeURIComponent(id)}/pipeline`, {
     method: 'PATCH', body: JSON.stringify({ stage, lostReason, note: null }),
   }),
+  deletePipeline: (id: string) => request<void>(`/conversations/${encodeURIComponent(id)}/pipeline`, { method: 'DELETE' }),
   agentTrace: (id: string, before?: string) => request<ApiPage<AgentTraceEvent>>(`/conversations/${encodeURIComponent(id)}/agent/trace?limit=100${before ? `&before=${encodeURIComponent(before)}` : ''}`),
   mediaBlob: async (conversationId: string, wamid: string) => {
     const token = readSession();

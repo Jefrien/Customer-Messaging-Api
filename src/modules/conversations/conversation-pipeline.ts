@@ -3,7 +3,7 @@ import type { ConversationIdentity } from './conversation-reader.ts';
 import { conversationKey, lockConversation } from './conversation-scope.ts';
 
 export const pipelineStages = [
-  'NEW', 'IN_PROGRESS', 'QUOTED', 'WAITING_CUSTOMER', 'ORDER_DRAFT', 'WON', 'LOST',
+  'NEW', 'IN_PROGRESS', 'QUOTED', 'WAITING_CUSTOMER', 'ORDER_DRAFT', 'WON', 'LOST', 'PERSONAL',
 ] as const;
 export type PipelineStage = typeof pipelineStages[number];
 export const pipelineLostReasons = [
@@ -20,6 +20,7 @@ export const pipelineStageLabels: Record<PipelineStage, string> = {
   ORDER_DRAFT: 'Pedido en borrador',
   WON: 'Ganado / registrado',
   LOST: 'Perdido',
+  PERSONAL: 'Personal / Familiar',
 };
 
 export const pipelineLostReasonLabels: Record<PipelineLostReason, string> = {
@@ -95,6 +96,20 @@ export function createConversationPipelineService(db: PrismaClient) {
   return {
     move(identity: ConversationIdentity, input: MovePipelineInput) {
       return db.$transaction((tx) => moveConversationPipeline(tx, identity, input), { isolationLevel: 'ReadCommitted' });
+    },
+    markPersonal(identity: ConversationIdentity) {
+      return db.$transaction(async (tx) => {
+        const result = await moveConversationPipeline(tx, identity, {
+          actor: 'AGENT', stage: 'PERSONAL', note: 'Intención personal detectada; el agente quedó desactivado para este contacto.',
+        });
+        if (result.status === 'forbidden' || result.status === 'invalid') return result;
+        await tx.agentThread.upsert({
+          where: { threadKey: result.threadKey },
+          create: { threadKey: result.threadKey, permanentlyDisabledAt: new Date() },
+          update: { permanentlyDisabledAt: new Date() },
+        });
+        return result;
+      }, { isolationLevel: 'ReadCommitted' });
     },
   };
 }

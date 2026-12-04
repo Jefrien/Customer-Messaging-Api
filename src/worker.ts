@@ -164,6 +164,7 @@ try {
         }),
         createOrder,
         movePipeline: conversationPipeline.move,
+        markConversationPersonal: conversationPipeline.markPersonal,
       }),
       concurrency,
       signal: shutdown.signal,

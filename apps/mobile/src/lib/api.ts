@@ -28,7 +28,7 @@ export interface Conversation {
   agentStatus: AgentState | null;
   pipelineStage: PipelineStage;
 }
-export type PipelineStage = 'NEW' | 'IN_PROGRESS' | 'QUOTED' | 'WAITING_CUSTOMER' | 'ORDER_DRAFT' | 'WON' | 'LOST';
+export type PipelineStage = 'NEW' | 'IN_PROGRESS' | 'QUOTED' | 'WAITING_CUSTOMER' | 'ORDER_DRAFT' | 'WON' | 'LOST' | 'PERSONAL';
 export type PipelineLostReason = 'NO_RESPONSE' | 'PRICE' | 'DATE_UNAVAILABLE' | 'BOUGHT_ELSEWHERE' | 'NOT_INTERESTED' | 'OTHER';
 export interface PipelineCard extends Conversation {
   stage: PipelineStage;
@@ -103,6 +103,7 @@ export const api = {
   movePipeline: (id: string, stage: PipelineStage, lostReason: PipelineLostReason | null = null) => request<{ status: string; stage: PipelineStage }>(`/conversations/${encodeURIComponent(id)}/pipeline`, {
     method: 'PATCH', body: JSON.stringify({ stage, lostReason, note: null }),
   }),
+  deletePipeline: (id: string) => request<void>(`/conversations/${encodeURIComponent(id)}/pipeline`, { method: 'DELETE' }),
   mediaBlob: async (conversationId: string, wamid: string): Promise<Blob> => {
     const token = await readSession();
     const response = await fetch(`${apiBase}/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(wamid)}/media`, {
