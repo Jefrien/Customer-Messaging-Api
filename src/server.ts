@@ -102,7 +102,7 @@ const app = buildApp({
   verifyToken,
   appSecret,
   handleEvent: handleWebhookEvent,
-}, true, { reader, contacts, media, token: conversationsToken, auth: staffAuth, send, markRead, agentControl },
+}, true, { reader, contacts, media, token: conversationsToken, auth: staffAuth, send, markRead, agentControl, db },
 allowedOrigins.split(',').map((origin) => origin.trim()).filter(Boolean),
 { db, auth: staffAuth, devices: pushDevices, agentConfiguration, productMediaDirectory, productMediaPublicBaseUrl, metaAccessToken, metaCatalogId, paymentDetails });
 

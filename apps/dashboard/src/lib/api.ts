@@ -20,6 +20,15 @@ export interface AgentState {
   permanentlyDisabledAt: string | null;
   contextResetAfterRowId: string | null;
 }
+export interface AgentTraceEvent {
+  id: string;
+  jobId: string | null;
+  event: string;
+  level: 'INFO' | 'WARNING' | 'ERROR';
+  summary: string;
+  details: Record<string, unknown> | null;
+  createdAt: string;
+}
 export interface Conversation {
   id: string;
   peerPhone: string | null;
@@ -135,6 +144,7 @@ export const api = {
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
   conversations: () => request<ApiPage<Conversation>>('/conversations?limit=100'),
   messages: (id: string, cursor?: string) => request<ApiPage<ConversationMessage>>(`/conversations/${encodeURIComponent(id)}/messages?limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
+  agentTrace: (id: string, before?: string) => request<ApiPage<AgentTraceEvent>>(`/conversations/${encodeURIComponent(id)}/agent/trace?limit=100${before ? `&before=${encodeURIComponent(before)}` : ''}`),
   mediaBlob: async (conversationId: string, wamid: string) => {
     const token = readSession();
     const response = await fetch(`${apiBase}/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(wamid)}/media`, {

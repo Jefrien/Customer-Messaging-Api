@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyPluginAsync } from 'fastify';
+import type { PrismaClient } from '../../generated/prisma/client.ts';
 import type { createConversationAgentControl } from '../agent/conversation-agent-control.ts';
 import type { ConversationAgentControl } from '../agent/conversation-agent-control.ts';
 import type { createStaffAuthService } from '../auth/staff-auth.ts';
@@ -18,6 +19,7 @@ export interface ConversationRoutesOptions {
   agentControl?: ReturnType<typeof createConversationAgentControl>;
   send?: ReturnType<typeof createConversationSender>;
   markRead?: (phoneNumberId: string, wamid: string, typing: boolean) => Promise<boolean>;
+  db?: PrismaClient;
 }
 
 interface PageQuery {
@@ -62,7 +64,7 @@ function digest(value: string) {
   return createHash('sha256').update(value).digest();
 }
 
-export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> = async (app, { token, auth, reader, contacts, media, send, markRead, agentControl }) => {
+export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> = async (app, { token, auth, reader, contacts, media, send, markRead, agentControl, db }) => {
   const expected = token ? digest(token) : undefined;
   const failedLogins = new Map<string, { count: number; resetAt: number }>();
 
@@ -244,6 +246,42 @@ export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> =
       return {
         items: items.map(serializeMessage),
         nextCursor: rows.length > size ? String(items[size - 1].rowId) : null,
+      };
+    },
+  );
+
+  app.get<{ Params: { id: string }; Querystring: { limit?: string; before?: string } }>(
+    '/conversations/:id/agent/trace',
+    {
+      schema: {
+        params: conversationParams,
+        querystring: {
+          type: 'object',
+          properties: {
+            limit: { type: 'string', pattern: '^(?:[1-9]|[1-9][0-9]|100)$' },
+            before: { type: 'string', pattern: '^\\d{1,20}$' },
+          },
+          additionalProperties: false,
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ message: 'Agent trace is not configured' });
+      const identity = parseConversationId(request.params.id);
+      if (!identity || !await reader.exists(identity)) return reply.code(404).send({ message: 'Conversation not found' });
+
+      const before = request.query.before ? BigInt(request.query.before) : undefined;
+      const size = Number(request.query.limit ?? '50');
+      const rows = await db.agentTraceEvent.findMany({
+        where: { threadKey: conversationKey(identity), ...(before === undefined ? {} : { id: { lt: before } }) },
+        orderBy: { id: 'desc' },
+        take: size + 1,
+        select: { id: true, jobId: true, event: true, level: true, summary: true, details: true, createdAt: true },
+      });
+      const items = rows.slice(0, size).reverse();
+      return {
+        items: items.map((item) => ({ ...item, id: item.id.toString(), jobId: item.jobId?.toString() ?? null })),
+        nextCursor: rows.length > size ? items[0]?.id ?? null : null,
       };
     },
   );

@@ -145,6 +145,20 @@ model AgentToolExecution {
   @@index([threadKey, action, state, createdAt], map: "agent_tool_recent")
 }
 
+model AgentTraceEvent {
+  id        BigInt   @id @default(autoincrement())
+  threadKey String   @db.Char(64)
+  jobId     BigInt?
+  event     String   @db.VarChar(64)
+  level     String   @db.VarChar(16)
+  summary   String   @db.VarChar(512)
+  details   Json?
+  createdAt DateTime @default(now())
+
+  @@index([threadKey, id], map: "agent_trace_thread")
+  @@index([jobId], map: "agent_trace_job")
+}
+
 enum AgentReplyState {
   SENDING
   ACCEPTED

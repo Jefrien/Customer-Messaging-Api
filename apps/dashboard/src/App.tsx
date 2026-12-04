@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import {
   api, clearSession, readSession, storeSession, type AdminAssistantMessage, type AgentConfiguration, type AgentConfigurationInput, type AgentConfigurationRevision, type AgentMenuProduct, type AgentCustomTool, type AgentToolParameter, type MetaCatalogProduct,
-  type AgentState, type Conversation, type ConversationMessage, type CustomerOrder,
+  type AgentState, type AgentTraceEvent, type Conversation, type ConversationMessage, type CustomerOrder,
 } from './lib/api';
 
 type AdminUser = { id: string; email: string; role: 'ADMIN' };
@@ -266,6 +266,12 @@ export function App() {
   const [messageCursor, setMessageCursor] = useState<string | null>(null);
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [agentState, setAgentState] = useState<AgentState | null>(null);
+  const [agentTraceOpen, setAgentTraceOpen] = useState(false);
+  const [agentTraceEvents, setAgentTraceEvents] = useState<AgentTraceEvent[]>([]);
+  const [agentTraceCursor, setAgentTraceCursor] = useState<string | null>(null);
+  const [agentTraceLoading, setAgentTraceLoading] = useState(false);
+  const [agentTraceError, setAgentTraceError] = useState('');
+  const [agentTraceErrorsOnly, setAgentTraceErrorsOnly] = useState(false);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'unread' | 'agent' | 'team'>('all');
   const [draft, setDraft] = useState('');
@@ -428,6 +434,43 @@ export function App() {
       preserveScrollRef.current = null;
     } finally { setLoadingOlderMessages(false); }
   }, [selectedId, messageCursor, loadingOlderMessages]);
+
+  const refreshAgentTrace = useCallback(async (id: string, initial = false) => {
+    if (initial) setAgentTraceLoading(true);
+    try {
+      const pageResult = await api.agentTrace(id);
+      if (selectedId !== id) return;
+      setAgentTraceEvents(pageResult.items);
+      setAgentTraceCursor(pageResult.nextCursor);
+      setAgentTraceError('');
+    } catch (reason) {
+      if (selectedId === id) setAgentTraceError(reason instanceof Error ? reason.message : 'No se pudo cargar la actividad del agente');
+    } finally {
+      if (initial && selectedId === id) setAgentTraceLoading(false);
+    }
+  }, [selectedId]);
+
+  const loadOlderAgentTrace = useCallback(async () => {
+    if (!selectedId || !agentTraceCursor || agentTraceLoading) return;
+    setAgentTraceLoading(true);
+    try {
+      const pageResult = await api.agentTrace(selectedId, agentTraceCursor);
+      setAgentTraceEvents((current) => [...pageResult.items, ...current]);
+      setAgentTraceCursor(pageResult.nextCursor);
+    } catch (reason) {
+      setAgentTraceError(reason instanceof Error ? reason.message : 'No se pudo cargar actividad anterior');
+    } finally { setAgentTraceLoading(false); }
+  }, [selectedId, agentTraceCursor, agentTraceLoading]);
+
+  useEffect(() => {
+    if (!agentTraceOpen || !selectedId) return;
+    setAgentTraceEvents([]);
+    setAgentTraceCursor(null);
+    setAgentTraceError('');
+    void refreshAgentTrace(selectedId, true);
+    const interval = window.setInterval(() => { void refreshAgentTrace(selectedId); }, 5000);
+    return () => window.clearInterval(interval);
+  }, [agentTraceOpen, selectedId, refreshAgentTrace]);
 
   useEffect(() => {
     void (async () => {
@@ -949,7 +992,7 @@ export function App() {
 
       <section className="chat-workspace">
         {!selected ? <div className="chat-welcome"><div className="welcome-symbol"><MessageCircle size={32} /><span><Sparkles size={16} /></span></div><span className="eyebrow">CRM · DULCE TENTACIÓN</span><h2>Conversaciones<br /><em>conectadas.</em></h2><p>Selecciona un chat para ver el historial, responder y administrar al agente.</p><div className="welcome-metrics"><div><b>{conversations.length}</b><span>conversaciones</span></div><i /><div><b>{unreadCount}</b><span>por atender</span></div></div></div> : <>
-          <header className="chat-header"><button className="mobile-back icon-button" onClick={() => setMobileChatOpen(false)} aria-label="Volver a la bandeja"><ArrowLeft size={19} /></button><div className="person-avatar tone-1 large-avatar">{initials(selected.displayName)}</div><div className="chat-heading-copy"><strong>{selected.displayName}</strong><span><Phone size={12} />{selected.peerPhone || selected.peerUserId || 'WhatsApp'}</span></div><span className="chat-channel"><span /> WhatsApp conectado</span><button className="icon-button"><MoreHorizontal size={19} /></button></header>
+          <header className="chat-header"><button className="mobile-back icon-button" onClick={() => setMobileChatOpen(false)} aria-label="Volver a la bandeja"><ArrowLeft size={19} /></button><div className="person-avatar tone-1 large-avatar">{initials(selected.displayName)}</div><div className="chat-heading-copy"><strong>{selected.displayName}</strong><span><Phone size={12} />{selected.peerPhone || selected.peerUserId || 'WhatsApp'}</span></div><span className="chat-channel"><span /> WhatsApp conectado</span><button className="icon-button agent-trace-trigger" onClick={() => setAgentTraceOpen(true)} aria-label="Ver actividad del agente" title="Actividad del agente"><Activity size={18} /></button><button className="icon-button"><MoreHorizontal size={19} /></button></header>
           {agentState?.status !== 'enabled' && <div className="takeover-notice"><div><UserRound size={15} /><span><b>{agentState?.status === 'disabled' ? 'Agente bloqueado para este contacto' : 'El equipo tiene el control'}</b><small>{agentState?.status === 'disabled' ? 'Solo se habilita desde Contactos.' : 'El agente está pausado para esta conversación.'}</small></span></div>{agentState?.status === 'paused' && <button onClick={() => void toggleAgent()}>Reactivar</button>}</div>}
           <div className="message-history" ref={historyRef} onScroll={(event) => { if (event.currentTarget.scrollTop < 100) void loadOlderMessages(); }}><div className="history-date">MENSAJES RECIENTES</div>{loadingOlderMessages && <div className="history-loading">Cargando mensajes anteriores…</div>}{loadingMessages ? <div className="history-loading">Cargando historial…</div> : messages.length === 0 ? <EmptyState icon={MessageCircle} title="Aún no hay mensajes" detail="Los mensajes aparecerán aquí cuando estén disponibles." /> : messages.map((message) => {
             const outgoing = message.origin !== 'CUSTOMER';
@@ -1022,6 +1065,7 @@ export function App() {
       <small className="admin-chat-footnote">Las propuestas solo se aplican cuando revisas y publicas los cambios.</small>
     </aside>}
     {agentTestOpen && <div className="modal-backdrop agent-test-backdrop" onClick={() => setAgentTestOpen(false)}><section className="agent-test-dialog" role="dialog" aria-modal="true" aria-labelledby="agent-test-title" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">SIMULACIÓN PRIVADA</span><h2 id="agent-test-title">Probar agente</h2><p>Usa la configuración que tienes ahora, incluso los cambios sin publicar.</p></div><div className="agent-test-actions"><button type="button" className="secondary-button" disabled={agentTestBusy} onClick={() => { setAgentTestMessages([]); setAgentTestDraft(''); setAgentTestError(''); }}><Plus size={14} />Nuevo chat</button><button type="button" className="icon-button" onClick={() => setAgentTestOpen(false)} aria-label="Cerrar"><X size={18} /></button></div></header><div className="agent-test-safety"><ShieldCheck size={15} /><span><b>Sin efectos reales.</b> Imágenes, pedidos, handoffs y herramientas personalizadas solo se simulan.</span></div><div className="agent-test-messages" ref={agentTestMessagesRef} role="log" aria-live="polite">{agentTestMessages.length === 0 && <div className="admin-chat-empty"><MessageCircle size={22} /><b>Prueba una conversación</b><span>Escribe como si fueras un cliente. Esta sesión no aparece en WhatsApp ni se guarda en el CRM.</span></div>}{agentTestMessages.map((message, index) => <article className={`admin-chat-message ${message.role}`} key={`${message.role}-${index}`}><span>{message.role === 'user' ? 'Cliente' : 'Agente'}</span><div className="admin-chat-message-body">{message.role === 'assistant' ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown> : message.content}</div></article>)}{agentTestBusy && <div className="admin-chat-thinking"><i /><i /><i /> Generando respuesta…</div>}</div>{agentTestError && <div className="agent-test-error" role="alert">{agentTestError}</div>}<form className="agent-test-form" onSubmit={(event) => void sendAgentTestMessage(event)}><textarea rows={2} maxLength={3000} value={agentTestDraft} onChange={(event) => setAgentTestDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder="Escribe un mensaje de prueba…" disabled={agentTestBusy} /><button type="submit" className="primary-button" disabled={agentTestBusy || !agentTestDraft.trim()} aria-label="Enviar mensaje de prueba"><Send size={16} /></button></form></section></div>}
+    {agentTraceOpen && selected && <div className="agent-trace-backdrop" onClick={() => setAgentTraceOpen(false)}><aside className="agent-trace-panel" role="dialog" aria-modal="true" aria-labelledby="agent-trace-title" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">REGISTRO INTERNO · {selected.displayName}</span><h2 id="agent-trace-title">Actividad del agente</h2><p>Herramientas, resultados y errores por mensaje. No guarda el contenido completo del chat.</p></div><button className="icon-button" onClick={() => setAgentTraceOpen(false)} aria-label="Cerrar actividad"><X size={18} /></button></header><div className="agent-trace-toolbar"><span><Activity size={14} />{agentTraceEvents.length} eventos recientes</span><button className={agentTraceErrorsOnly ? 'active' : ''} onClick={() => setAgentTraceErrorsOnly((current) => !current)}>{agentTraceErrorsOnly ? 'Ver todos' : 'Solo errores'}</button></div>{agentTraceError && <div className="agent-trace-error">{agentTraceError}</div>}<div className="agent-trace-list">{agentTraceCursor && <button className="agent-trace-older" disabled={agentTraceLoading} onClick={() => void loadOlderAgentTrace()}>{agentTraceLoading ? 'Cargando…' : 'Cargar actividad anterior'}</button>}{agentTraceLoading && agentTraceEvents.length === 0 ? <div className="agent-trace-empty">Cargando actividad…</div> : agentTraceEvents.filter((item) => !agentTraceErrorsOnly || item.level === 'ERROR' || item.level === 'WARNING').map((item) => <article className={`agent-trace-event ${item.level.toLowerCase()}`} key={item.id}><div className="agent-trace-marker"><i /></div><div className="agent-trace-content"><div className="agent-trace-event-head"><b>{item.summary}</b><time>{new Date(item.createdAt).toLocaleString('es-GT', { dateStyle: 'short', timeStyle: 'medium' })}</time></div><span className="agent-trace-meta">{item.event}{item.jobId ? ` · mensaje ${item.jobId}` : ''}</span>{item.details && <details><summary>Ver detalles</summary><pre>{JSON.stringify(item.details, null, 2)}</pre></details>}</div></article>)}{agentTraceEvents.length === 0 && !agentTraceLoading && !agentTraceError && <div className="agent-trace-empty">Aún no hay eventos del agente en esta conversación.</div>}</div><footer><button className="secondary-button" onClick={() => selectedId && void refreshAgentTrace(selectedId, true)} disabled={agentTraceLoading}>Actualizar actividad</button></footer></aside></div>}
     {proposalReviewOpen && adminProposal && configuration && <div className="modal-backdrop proposal-review-backdrop" onClick={() => setProposalReviewOpen(false)}><section className="proposal-review-dialog" role="dialog" aria-modal="true" aria-labelledby="proposal-review-title" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">REVISIÓN DE CAMBIOS</span><h2 id="proposal-review-title">Propuesta del asistente</h2><p>Revisa lo que cambiará en la versión {configuration.version + 1} antes de publicarla.</p></div><button className="icon-button" onClick={() => setProposalReviewOpen(false)} aria-label="Cerrar"><X size={18} /></button></header><div className="proposal-change-list">{configurationProposalChanges(configuration, adminProposal).map((change, index) => <article className="proposal-change" key={`${change.label}-${index}`}><b>{change.label}</b><div><span>Actual</span><pre>{change.before}</pre></div><div><span>Propuesto</span><pre>{change.after}</pre></div></article>)}{configurationProposalChanges(configuration, adminProposal).length === 0 && <p>No hay cambios para publicar.</p>}</div><footer><button type="button" className="secondary-button" onClick={() => setProposalReviewOpen(false)}>Seguir editando</button><button type="button" className="secondary-button" onClick={() => { setAdminProposal(null); setProposalReviewOpen(false); }}>Descartar propuesta</button><button type="button" className="primary-button" disabled={savingConfiguration || configurationProposalChanges(configuration, adminProposal).length === 0} onClick={() => void applyAdminProposal()}>{savingConfiguration ? 'Publicando…' : 'Aprobar y publicar'}<Check size={15} /></button></footer></section></div>}
     {contactEdit && <div className="modal-backdrop" onClick={() => setContactEdit(null)}><section className="contact-modal" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">CONTACTO</span><h2>Editar nombre</h2></div><button className="icon-button" onClick={() => setContactEdit(null)} aria-label="Cerrar"><X size={18} /></button></header><p>El nombre personalizado será visible para todos los administradores.</p><form onSubmit={(event) => void saveContact(event)}><label className="field-label">Nombre visible<input autoFocus maxLength={160} value={contactName} onChange={(event) => setContactName(event.target.value)} placeholder={contactEdit.metaName || contactEdit.peerPhone || 'Nombre del contacto'} /></label><small>{contactEdit.metaName ? `Nombre de WhatsApp: ${contactEdit.metaName}` : 'No hay nombre de perfil de WhatsApp.'} Vacía el campo para volver al nombre o número original.</small><footer><button type="button" className="secondary-button" onClick={() => setContactEdit(null)}>Cancelar</button><button className="primary-button" disabled={savingContact}>{savingContact ? 'Guardando…' : 'Guardar nombre'}</button></footer></form></section></div>}
     {imagePreviewUrl && <div className="image-dialog-backdrop" onClick={() => setImagePreviewUrl(null)}><section className="image-dialog" role="dialog" aria-modal="true" aria-label="Vista previa de imagen" onClick={(event) => event.stopPropagation()}><button type="button" className="image-dialog-close" onClick={() => setImagePreviewUrl(null)} aria-label="Cerrar imagen"><X size={20} /></button><img src={imagePreviewUrl} alt="Imagen del mensaje ampliada" /></section></div>}

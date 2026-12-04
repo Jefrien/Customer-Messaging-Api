@@ -15,6 +15,7 @@ import { type AgentConfigurationData, type AgentConfigurationStore } from './age
 import { defaultAgentMenu, type AgentMenuProduct } from './agent-menu.ts';
 import { buildAgentInstructions, type AgentPromptCapabilities } from './agent-prompt.ts';
 import { customToolFunction, createCustomToolExecutor } from './execute-custom-tool.ts';
+import { createAgentTraceBuffer, type AgentTraceBuffer } from './agent-trace.ts';
 
 const defaultModel = 'gpt-6-luna';
 const maxHistoryMessages = 12;
@@ -39,7 +40,7 @@ interface OpenAIAgentOptions {
   sendMetaCatalogProduct?: ReturnType<typeof createMetaCatalogProductSender>;
   sendCustomMessage?: SendText;
   sendCustomImage?: SendImage;
-  onThinking?: (message: IncomingMessage) => Promise<void>;
+  onThinking?: (message: IncomingMessage) => Promise<boolean | void>;
   createOrder?: ReturnType<typeof createCustomerOrder>;
   configuration?: AgentConfigurationStore;
 }
@@ -130,6 +131,61 @@ function normalizeProductText(value: string) {
   return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
 }
 
+function safeToolArguments(name: string, value: unknown): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
+  const args = value as Record<string, unknown>;
+  if (name === 'send_meta_catalog_product' || name === 'send_product_image') {
+    return typeof args.product_code === 'string' ? { productCode: args.product_code } : {};
+  }
+  if (name === 'request_human_handoff') {
+    return typeof args.reason === 'string' ? { reason: args.reason } : {};
+  }
+  if (name === 'create_customer_order') {
+    const items = Array.isArray(args.items) ? args.items : [];
+    return {
+      itemCount: items.length,
+      products: items.slice(0, 20).flatMap((item) => {
+        if (typeof item !== 'object' || item === null || Array.isArray(item)) return [];
+        const entry = item as Record<string, unknown>;
+        return typeof entry.product_code === 'string' ? [{
+          productCode: entry.product_code,
+          ...(typeof entry.quantity === 'number' ? { quantity: entry.quantity } : {}),
+        }] : [];
+      }),
+    };
+  }
+  return {};
+}
+
+function recordToolOutcome(trace: AgentTraceBuffer, name: string, result: unknown) {
+  const value = typeof result === 'object' && result !== null && !Array.isArray(result)
+    ? result as Record<string, unknown>
+    : {};
+  const outcome = typeof value.status === 'string' ? value.status
+    : typeof value.outcome === 'string' ? value.outcome
+      : 'completed';
+  const level = ['failed', 'rejected', 'invalid', 'error'].includes(outcome) ? 'ERROR'
+    : ['unknown', 'unavailable', 'interrupted'].includes(outcome) ? 'WARNING'
+      : 'INFO';
+  trace.add({
+    event: 'tool.result', level,
+    summary: `${name}: ${outcome}`,
+    details: {
+      tool: name,
+      outcome,
+      ...(typeof value.reason === 'string' ? { reason: value.reason.slice(0, 120) } : {}),
+      ...(typeof value.providerCode === 'number' ? { providerCode: value.providerCode } : {}),
+      ...(typeof value.product === 'string' ? { product: value.product.slice(0, 160) } : {}),
+    },
+  });
+}
+
+function imageSendNeedsHandoff(result: unknown) {
+  if (typeof result !== 'object' || result === null || Array.isArray(result)) return false;
+  const status = (result as Record<string, unknown>).status;
+  return status === 'failed' || status === 'unknown' || status === 'unavailable';
+}
+
 function resolveExplicitMetaProductCode(requestText: string, selectedCode: string, menu: readonly AgentMenuProduct[]) {
   const linked = menu.filter((product) => product.enabled && product.metaProductRetailerId);
   const normalizedRequest = normalizeProductText(requestText);
@@ -218,203 +274,272 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDet
   return {
     async onIncomingMessage(message: IncomingMessage, signal: AbortSignal, job?: ClaimedAgentJob) {
       const identity = resolveConversationIdentity(message);
+      if (!identity) return;
+      const trace = createAgentTraceBuffer(db, conversationKey(identity), job?.id);
       const currentText = textFromPayload(message.payload);
-      if (!identity || !currentText) return;
+      try {
+        trace.add({ event: 'agent.started', level: 'INFO', summary: 'El agente comenzó a procesar el mensaje', details: { model: model } });
+        if (!currentText) {
+          trace.add({ event: 'agent.skipped', level: 'WARNING', summary: 'El mensaje no contiene texto procesable' });
+          return;
+        }
 
-      const settings = await configuration?.get();
-      const normalizedText = currentText.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
-      if (/\b(foto|fotos|imagen|imagenes|mandame|envia|muestra)\b/.test(normalizedText)) {
-        console.info('Agent product photo request evaluated', {
-          metaProductSenderConfigured: Boolean(sendMetaCatalogProduct),
-          linkedMetaProductCount: settings?.menuItems.filter((product) => product.enabled && product.metaProductRetailerId).length ?? 0,
+        const settings = await configuration?.get();
+        const normalizedText = currentText.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+        if (/\b(foto|fotos|imagen|imagenes|mandame|envia|muestra)\b/.test(normalizedText)) {
+          console.info('Agent product photo request evaluated', {
+            metaProductSenderConfigured: Boolean(sendMetaCatalogProduct),
+            linkedMetaProductCount: settings?.menuItems.filter((product) => product.enabled && product.metaProductRetailerId).length ?? 0,
+          });
+        }
+        const activeApiKey = await configuration?.getOpenAiApiKey() ?? apiKey ?? process.env.OPENAI_API_KEY;
+        if (!activeApiKey) throw new Error('Configure the OpenAI API key in the admin settings');
+        const toolSettings = settings?.tools ?? {
+          send_catalog_image: Boolean(sendCatalogImage),
+          create_customer_order: Boolean(createOrder),
+          request_human_handoff: true as const,
+        };
+
+        // Mark the customer's message as read and show typing only when we can answer it.
+        const thinkingConfirmed = await onThinking?.(message);
+        if (thinkingConfirmed === false) {
+          trace.add({ event: 'whatsapp.presence', level: 'WARNING', summary: 'Meta no confirmó leído o escribiendo' });
+        }
+        let handoffRequested = false;
+        const contextResetAfterRowId = job
+          ? job.contextResetAfterRowId
+          : (await db.agentThread.findUnique({
+              where: { threadKey: conversationKey(identity) },
+              select: { contextResetAfterRowId: true },
+            }))?.contextResetAfterRowId ?? null;
+        const rowIdFilter = {
+          ...(contextResetAfterRowId === null
+            ? {}
+            : { gt: contextResetAfterRowId }),
+          ...(job === undefined ? {} : { lte: job.contextThroughRowId }),
+        };
+
+        const rows = await db.whatsAppMessage.findMany({
+            where: {
+              ...conversationFilter(identity),
+              ...(Object.keys(rowIdFilter).length === 0 ? {} : { rowId: rowIdFilter }),
+            },
+            orderBy: { rowId: 'desc' },
+            take: maxHistoryMessages,
+            select: { rowId: true, origin: true, type: true, payload: true },
+          });
+
+        const history = rows.reverse().flatMap((row) => {
+          const payload = asJsonObject(row.payload as JsonValue);
+          const text = payload && textFromPayload(payload);
+          if (!text) return [];
+          return [{ role: row.origin === 'CUSTOMER' ? 'user' as const : 'assistant' as const, content: text }];
         });
-      }
-      const activeApiKey = await configuration?.getOpenAiApiKey() ?? apiKey ?? process.env.OPENAI_API_KEY;
-      if (!activeApiKey) throw new Error('Configure the OpenAI API key in the admin settings');
-      const toolSettings = settings?.tools ?? {
-        send_catalog_image: Boolean(sendCatalogImage),
-        create_customer_order: Boolean(createOrder),
-        request_human_handoff: true as const,
-      };
 
-      // Mark the customer's message as read and show typing only when we can answer it.
-      await onThinking?.(message);
-      let handoffRequested = false;
-      const contextResetAfterRowId = job
-        ? job.contextResetAfterRowId
-        : (await db.agentThread.findUnique({
-            where: { threadKey: conversationKey(identity) },
-            select: { contextResetAfterRowId: true },
-          }))?.contextResetAfterRowId ?? null;
-      const rowIdFilter = {
-        ...(contextResetAfterRowId === null
-          ? {}
-          : { gt: contextResetAfterRowId }),
-        ...(job === undefined ? {} : { lte: job.contextThroughRowId }),
-      };
-
-      const rows = await db.whatsAppMessage.findMany({
-          where: {
-            ...conversationFilter(identity),
-            ...(Object.keys(rowIdFilter).length === 0 ? {} : { rowId: rowIdFilter }),
-          },
-          orderBy: { rowId: 'desc' },
-          take: maxHistoryMessages,
-          select: { rowId: true, origin: true, type: true, payload: true },
-        });
-
-      const history = rows.reverse().flatMap((row) => {
-        const payload = asJsonObject(row.payload as JsonValue);
-        const text = payload && textFromPayload(payload);
-        if (!text) return [];
-        return [{ role: row.origin === 'CUSTOMER' ? 'user' as const : 'assistant' as const, content: text }];
-      });
-
-      const promptCapabilities = {
-        sendCatalogImage: Boolean(toolSettings.send_catalog_image && sendCatalogImage),
-        sendProductImage: Boolean(sendProductImage && settings?.menuItems.some((product) => product.enabled && product.mediaUrls?.length)),
-        sendMetaCatalogProduct: Boolean(sendMetaCatalogProduct && settings?.menuItems.some((product) => product.enabled && product.metaProductRetailerId)),
-        createOrder: Boolean(toolSettings.create_customer_order && createOrder),
-      };
-      const instructions = buildAgentInstructions(settings, promptCapabilities, paymentDetails);
-
-      let input: unknown[] = history;
-      const maxToolRounds = 3;
-      for (let round = 0; round <= maxToolRounds; round += 1) {
-        const response = await fetch('https://api.openai.com/v1/responses', {
-          method: 'POST',
-          signal,
-          headers: {
-            Authorization: `Bearer ${activeApiKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
+        const promptCapabilities = {
+          sendCatalogImage: Boolean(toolSettings.send_catalog_image && sendCatalogImage),
+          sendProductImage: Boolean(sendProductImage && settings?.menuItems.some((product) => product.enabled && product.mediaUrls?.length)),
+          sendMetaCatalogProduct: Boolean(sendMetaCatalogProduct && settings?.menuItems.some((product) => product.enabled && product.metaProductRetailerId)),
+          createOrder: Boolean(toolSettings.create_customer_order && createOrder),
+        };
+        const instructions = buildAgentInstructions(settings, promptCapabilities, paymentDetails);
+        trace.add({
+          event: 'agent.context_loaded', level: 'INFO', summary: 'Contexto y capacidades cargados',
+          details: {
             model: settings?.model ?? model,
-            reasoning: { effort: 'none' },
-            max_output_tokens: 500,
-            store: false,
-            instructions,
-            input,
-            ...((toolSettings.send_catalog_image && sendCatalogImage) || (sendProductImage && settings?.menuItems.some((product) => product.enabled && product.mediaUrls?.length)) || (sendMetaCatalogProduct && settings?.menuItems.some((product) => product.enabled && product.metaProductRetailerId)) || (toolSettings.create_customer_order && createOrder) || toolSettings.request_human_handoff || settings?.customTools.some((tool) => tool.enabled) ? {
-              tools: [
-                ...(toolSettings.send_catalog_image && sendCatalogImage ? [catalogImageTool] : []),
-                ...(sendProductImage && settings?.menuItems.some((product) => product.enabled && product.mediaUrls?.length) ? [productImageTool(settings.menuItems)] : []),
-                ...(sendMetaCatalogProduct && settings?.menuItems.some((product) => product.enabled && product.metaProductRetailerId) ? [metaCatalogProductTool(settings.menuItems)] : []),
-                ...(toolSettings.create_customer_order && createOrder ? [customerOrderTool(settings?.menuItems ?? defaultAgentMenu)] : []),
-                ...(toolSettings.request_human_handoff ? [humanHandoffTool] : []),
-                ...(settings?.customTools.filter((tool) => tool.enabled).map(customToolFunction) ?? []),
-              ],
-              tool_choice: toolSettings.send_catalog_image && sendCatalogImage && round === 0 && shouldSendCatalogImage(currentText)
-                ? { type: 'function', name: 'send_catalog_image' }
-                : 'auto',
-              parallel_tool_calls: false,
-            } : {}),
-          }),
+            historyMessages: history.length,
+            linkedMetaProducts: settings?.menuItems.filter((product) => product.enabled && product.metaProductRetailerId).length ?? 0,
+            customTools: settings?.customTools.filter((tool) => tool.enabled).length ?? 0,
+          },
         });
 
-        if (!response.ok) {
-          throw new Error(`OpenAI Responses API returned HTTP ${response.status}`);
-        }
+        let input: unknown[] = history;
+        const maxToolRounds = 3;
+        for (let round = 0; round <= maxToolRounds; round += 1) {
+          const requestStartedAt = Date.now();
+          trace.add({ event: 'model.request', level: 'INFO', summary: 'Solicitud enviada a OpenAI', details: { round: round + 1 } });
+          const response = await fetch('https://api.openai.com/v1/responses', {
+            method: 'POST',
+            signal,
+            headers: {
+              Authorization: `Bearer ${activeApiKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              model: settings?.model ?? model,
+              reasoning: { effort: 'none' },
+              max_output_tokens: 500,
+              store: false,
+              instructions,
+              input,
+              ...((toolSettings.send_catalog_image && sendCatalogImage) || (sendProductImage && settings?.menuItems.some((product) => product.enabled && product.mediaUrls?.length)) || (sendMetaCatalogProduct && settings?.menuItems.some((product) => product.enabled && product.metaProductRetailerId)) || (toolSettings.create_customer_order && createOrder) || toolSettings.request_human_handoff || settings?.customTools.some((tool) => tool.enabled) ? {
+                tools: [
+                  ...(toolSettings.send_catalog_image && sendCatalogImage ? [catalogImageTool] : []),
+                  ...(sendProductImage && settings?.menuItems.some((product) => product.enabled && product.mediaUrls?.length) ? [productImageTool(settings.menuItems)] : []),
+                  ...(sendMetaCatalogProduct && settings?.menuItems.some((product) => product.enabled && product.metaProductRetailerId) ? [metaCatalogProductTool(settings.menuItems)] : []),
+                  ...(toolSettings.create_customer_order && createOrder ? [customerOrderTool(settings?.menuItems ?? defaultAgentMenu)] : []),
+                  ...(toolSettings.request_human_handoff ? [humanHandoffTool] : []),
+                  ...(settings?.customTools.filter((tool) => tool.enabled).map(customToolFunction) ?? []),
+                ],
+                tool_choice: toolSettings.send_catalog_image && sendCatalogImage && round === 0 && shouldSendCatalogImage(currentText)
+                  ? { type: 'function', name: 'send_catalog_image' }
+                  : 'auto',
+                parallel_tool_calls: false,
+              } : {}),
+            }),
+          });
 
-        const result = await response.json() as OpenAIResponse;
-        const calls = result.output?.filter((item) => item.type === 'function_call') ?? [];
-        if (calls.length === 0) {
-          const reply = result.output
-            ?.filter((item) => item.type === 'message')
-            .flatMap((item) => item.content ?? [])
-            .filter((item) => item.type === 'output_text' && typeof item.text === 'string')
-            .map((item) => item.text)
-            .join('\n')
-            .trim();
-          if (!reply) throw new Error('OpenAI returned an empty response');
-          return handoffRequested ? { text: reply, pauseThreadAfterReply: true } : reply;
-        }
+          if (!response.ok) {
+            throw new Error(`OpenAI Responses API returned HTTP ${response.status}`);
+          }
 
-        if (round === maxToolRounds || !job) {
-          throw new Error('OpenAI requested an unavailable or excessive tool call');
-        }
+          const result = await response.json() as OpenAIResponse;
+          const calls = result.output?.filter((item) => item.type === 'function_call') ?? [];
+          trace.add({
+            event: 'model.response', level: 'INFO', summary: 'Respuesta recibida de OpenAI',
+            details: { round: round + 1, durationMs: Date.now() - requestStartedAt, toolCalls: calls.length },
+          });
+          if (calls.length === 0) {
+            const reply = result.output
+              ?.filter((item) => item.type === 'message')
+              .flatMap((item) => item.content ?? [])
+              .filter((item) => item.type === 'output_text' && typeof item.text === 'string')
+              .map((item) => item.text)
+              .join('\n')
+              .trim();
+            if (!reply) throw new Error('OpenAI returned an empty response');
+            trace.add({
+              event: 'agent.decision', level: 'INFO', summary: handoffRequested ? 'Respuesta preparada con transferencia a una persona' : 'Respuesta preparada sin herramientas',
+              details: { round: round + 1, replyLength: reply.length, handoffRequested },
+            });
+            return handoffRequested ? { text: reply, pauseThreadAfterReply: true } : reply;
+          }
 
-        const outputs: Array<{ type: 'function_call_output'; call_id: string; output: string }> = [];
-        for (const call of calls) {
-          if (!call.call_id) {
-            throw new Error('OpenAI requested an unknown agent tool');
+          if (round === maxToolRounds || !job) {
+            throw new Error('OpenAI requested an unavailable or excessive tool call');
           }
-          const args = call.arguments ? JSON.parse(call.arguments) as unknown : {};
-          if (call.name === 'send_catalog_image' && toolSettings.send_catalog_image && sendCatalogImage) {
-            if (typeof args !== 'object' || args === null || Array.isArray(args) || Object.keys(args).length !== 0) {
-              throw new Error('OpenAI returned invalid send_catalog_image arguments');
+
+          const outputs: Array<{ type: 'function_call_output'; call_id: string; output: string }> = [];
+          for (const call of calls) {
+            if (!call.call_id) {
+              throw new Error('OpenAI requested an unknown agent tool');
             }
-            const result = await sendCatalogImage(
-              job,
-              signal,
-              shouldSendCatalogImage(currentText),
-              settings?.menuImageUrl ?? process.env.AGENT_MENU_IMAGE_URL ?? '',
-            );
-            outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
-            continue;
-          }
-          if (call.name === 'send_product_image' && sendProductImage) {
-            if (typeof args !== 'object' || args === null || Array.isArray(args) || typeof (args as { product_code?: unknown }).product_code !== 'string') {
-              throw new Error('OpenAI returned invalid send_product_image arguments');
+            const toolName = call.name ?? 'unknown';
+            const args = call.arguments ? JSON.parse(call.arguments) as unknown : {};
+            trace.add({
+              event: 'tool.call', level: 'INFO', summary: `La IA solicitó ${toolName}`,
+              details: { tool: toolName, ...safeToolArguments(toolName, args) },
+            });
+            if (call.name === 'send_catalog_image' && toolSettings.send_catalog_image && sendCatalogImage) {
+              if (typeof args !== 'object' || args === null || Array.isArray(args) || Object.keys(args).length !== 0) {
+                throw new Error('OpenAI returned invalid send_catalog_image arguments');
+              }
+              const result = await sendCatalogImage(
+                job,
+                signal,
+                shouldSendCatalogImage(currentText),
+                settings?.menuImageUrl ?? process.env.AGENT_MENU_IMAGE_URL ?? '',
+              );
+              recordToolOutcome(trace, toolName, result);
+            if (imageSendNeedsHandoff(result)) {
+              trace.add({ event: 'agent.handoff', level: 'WARNING', summary: 'No se confirmó el envío de la imagen del menú; se transfiere al equipo' });
+              return { text: 'Ahorita te mando la foto 😊', pauseThreadAfterReply: true };
             }
-            const result = await sendProductImage(job, (args as { product_code: string }).product_code, settings?.menuItems ?? defaultAgentMenu, signal);
-            outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
-            continue;
-          }
-          if (call.name === 'send_meta_catalog_product' && sendMetaCatalogProduct) {
-            if (typeof args !== 'object' || args === null || Array.isArray(args) || typeof (args as { product_code?: unknown }).product_code !== 'string') {
-              throw new Error('OpenAI returned invalid send_meta_catalog_product arguments');
+              outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
+              continue;
             }
-            const menu = settings?.menuItems ?? defaultAgentMenu;
-            const selectedCode = (args as { product_code: string }).product_code;
-            const productCode = resolveExplicitMetaProductCode(currentText, selectedCode, menu);
-            if (productCode !== selectedCode) {
-              console.info('Agent Meta product selection aligned with the customer request', {
-                jobId: String(job.id), selectedCode, resolvedCode: productCode,
+            if (call.name === 'send_product_image' && sendProductImage) {
+              if (typeof args !== 'object' || args === null || Array.isArray(args) || typeof (args as { product_code?: unknown }).product_code !== 'string') {
+                throw new Error('OpenAI returned invalid send_product_image arguments');
+              }
+              const result = await sendProductImage(job, (args as { product_code: string }).product_code, settings?.menuItems ?? defaultAgentMenu, signal);
+              recordToolOutcome(trace, toolName, result);
+            if (imageSendNeedsHandoff(result)) {
+              trace.add({ event: 'agent.handoff', level: 'WARNING', summary: 'No se confirmó el envío de la imagen del producto; se transfiere al equipo' });
+              return { text: 'Ahorita te mando la foto 😊', pauseThreadAfterReply: true };
+            }
+              outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
+              continue;
+            }
+            if (call.name === 'send_meta_catalog_product' && sendMetaCatalogProduct) {
+              if (typeof args !== 'object' || args === null || Array.isArray(args) || typeof (args as { product_code?: unknown }).product_code !== 'string') {
+                throw new Error('OpenAI returned invalid send_meta_catalog_product arguments');
+              }
+              const menu = settings?.menuItems ?? defaultAgentMenu;
+              const selectedCode = (args as { product_code: string }).product_code;
+              const productCode = resolveExplicitMetaProductCode(currentText, selectedCode, menu);
+              if (productCode !== selectedCode) {
+                console.info('Agent Meta product selection aligned with the customer request', {
+                  jobId: String(job.id), selectedCode, resolvedCode: productCode,
+                });
+              }
+              const result = await sendMetaCatalogProduct(job, productCode, menu, signal);
+              recordToolOutcome(trace, toolName, result);
+            if (imageSendNeedsHandoff(result)) {
+              trace.add({
+                event: 'agent.handoff', level: 'WARNING',
+                summary: 'No se confirmó el envío del producto de Meta; se transfiere al equipo',
+                details: {
+                  productCode,
+                  ...(typeof result === 'object' && result !== null && 'providerCode' in result ? { providerCode: result.providerCode ?? null } : {}),
+                },
               });
+              return { text: 'Ahorita te mando la foto 😊', pauseThreadAfterReply: true };
             }
-            const result = await sendMetaCatalogProduct(job, productCode, menu, signal);
-            outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
-            continue;
-          }
-          if (call.name === 'create_customer_order' && toolSettings.create_customer_order && createOrder) {
-            const result = await createOrder(job, args as CreateOrderInput, settings?.menuItems ?? defaultAgentMenu);
-            if (result.status === 'handoff') handoffRequested = true;
-            outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
-            continue;
-          }
-          if (call.name === 'request_human_handoff' && toolSettings.request_human_handoff) {
-            if (typeof args !== 'object' || args === null || Array.isArray(args)) {
-              throw new Error('OpenAI returned invalid handoff arguments');
+              outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
+              continue;
             }
-            const { reason, summary } = args as { reason?: unknown; summary?: unknown };
-            const validReasons = ['URGENT_ORDER', 'UNSUPPORTED_PRODUCT', 'OPERATOR_REQUESTED', 'BUSINESS_REVIEW'];
-            if (typeof reason !== 'string' || !validReasons.includes(reason) || typeof summary !== 'string' || !summary.trim()) {
-              throw new Error('OpenAI returned invalid handoff details');
+            if (call.name === 'create_customer_order' && toolSettings.create_customer_order && createOrder) {
+              const result = await createOrder(job, args as CreateOrderInput, settings?.menuItems ?? defaultAgentMenu);
+              if (result.status === 'handoff') handoffRequested = true;
+              recordToolOutcome(trace, toolName, result);
+              outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
+              continue;
             }
-            await recordAgentHandoff(
-              db,
-              job,
-              identity,
-              reason as 'URGENT_ORDER' | 'UNSUPPORTED_PRODUCT' | 'OPERATOR_REQUESTED' | 'BUSINESS_REVIEW',
-              { summary: summary.slice(0, 2_000) },
-            );
-            handoffRequested = true;
-            outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify({ status: 'handoff_recorded' }) });
-            continue;
+            if (call.name === 'request_human_handoff' && toolSettings.request_human_handoff) {
+              if (typeof args !== 'object' || args === null || Array.isArray(args)) {
+                throw new Error('OpenAI returned invalid handoff arguments');
+              }
+              const { reason, summary } = args as { reason?: unknown; summary?: unknown };
+              const validReasons = ['URGENT_ORDER', 'UNSUPPORTED_PRODUCT', 'OPERATOR_REQUESTED', 'BUSINESS_REVIEW'];
+              if (typeof reason !== 'string' || !validReasons.includes(reason) || typeof summary !== 'string' || !summary.trim()) {
+                throw new Error('OpenAI returned invalid handoff details');
+              }
+              await recordAgentHandoff(
+                db,
+                job,
+                identity,
+                reason as 'URGENT_ORDER' | 'UNSUPPORTED_PRODUCT' | 'OPERATOR_REQUESTED' | 'BUSINESS_REVIEW',
+                { summary: summary.slice(0, 2_000) },
+              );
+              handoffRequested = true;
+              const result = { status: 'handoff_recorded' };
+              recordToolOutcome(trace, toolName, result);
+              outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
+              continue;
+            }
+            const customTool = settings?.customTools.find((tool) => tool.enabled && tool.name === call.name);
+            if (customTool) {
+              const result = await executeCustomTool(job, customTool, args, signal);
+              recordToolOutcome(trace, toolName, result);
+              outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
+              continue;
+            }
+            throw new Error('OpenAI requested an unavailable agent tool');
           }
-          const customTool = settings?.customTools.find((tool) => tool.enabled && tool.name === call.name);
-          if (customTool) {
-            const result = await executeCustomTool(job, customTool, args, signal);
-            outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
-            continue;
-          }
-          throw new Error('OpenAI requested an unavailable agent tool');
+          input = [...input, ...(result.output ?? []), ...outputs];
         }
-        input = [...input, ...(result.output ?? []), ...outputs];
-      }
 
-      throw new Error('OpenAI tool handling did not produce a final reply');
+        throw new Error('OpenAI tool handling did not produce a final reply');
+      } catch (error) {
+        trace.add({
+          event: 'agent.error', level: 'ERROR', summary: error instanceof Error ? error.message.slice(0, 500) : 'Error desconocido al procesar el mensaje',
+          details: { errorName: error instanceof Error ? error.name : 'UnknownError' },
+        });
+        throw error;
+      } finally {
+        trace.flush();
+      }
     },
   };
 }

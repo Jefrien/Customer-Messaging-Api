@@ -48,7 +48,7 @@ export function createMetaCatalogProductSender(db: PrismaClient, sendProduct: Se
         providerCode: result.providerCode,
       });
       await db.agentToolExecution.update({ where: { jobId_action: { jobId: job.id, action } }, data: { state: 'REJECTED', providerCode: result.providerCode } });
-      return { status: 'failed' as const };
+      return { status: 'failed' as const, reason: 'meta_rejected' as const, providerCode: result.providerCode };
     }
     if (result.kind === 'unknown') {
       await db.agentToolExecution.update({ where: { jobId_action: { jobId: job.id, action } }, data: { state: 'UNKNOWN' } });

@@ -7,18 +7,32 @@ import { createAgentReplyRepository } from './modules/agent/prisma-agent-replies
 import { createAgentReplySender } from './modules/agent/send-agent-reply.ts';
 import { createWhatsAppCatalogProductSender, createWhatsAppImageSender, createWhatsAppReadReceiptSender, createWhatsAppTextSender } from './modules/whatsapp/cloud-api.ts';
 import { createAgentQueue } from './modules/agent/prisma-agent-queue.ts';
+import { enqueueAgentTraceEvent } from './modules/agent/agent-trace.ts';
 import { createCatalogImageSender } from './modules/agent/send-catalog-image.ts';
 import { createProductImageSender } from './modules/agent/send-product-image.ts';
 import { createMetaCatalogProductSender } from './modules/agent/send-meta-catalog-product.ts';
 import { createCustomerOrder } from './modules/agent/create-customer-order.ts';
 import { createConversationAgentControl } from './modules/agent/conversation-agent-control.ts';
-import { resolveConversationIdentity } from './modules/conversations/conversation-scope.ts';
+import { conversationKey, resolveConversationIdentity } from './modules/conversations/conversation-scope.ts';
 import { createPushDeviceDirectory } from './modules/notifications/push-device-directory.ts';
 import { createFirebaseFcmSender } from './modules/notifications/firebase-fcm.ts';
 import { runPushNotificationWorker } from './modules/notifications/push-notification-worker.ts';
 import { createAgentConfigurationStore, defaultAgentKnowledge, defaultAgentOperationalRules, defaultAgentToolSettings } from './modules/agent/agent-configuration.ts';
 import { defaultAgentMenu, defaultAgentMenuCategories } from './modules/agent/agent-menu.ts';
 import { defaultAgentCustomTools } from './modules/agent/agent-tools.ts';
+
+function traceJobEvent(jobId: string, event: Parameters<typeof enqueueAgentTraceEvent>[3]) {
+  if (!/^\d+$/.test(jobId)) return;
+  const id = BigInt(jobId);
+  void db.agentJob.findUnique({ where: { messageRowId: id }, select: { threadKey: true } }).then((job) => {
+    if (job) enqueueAgentTraceEvent(db, job.threadKey, id, event);
+  }).catch((error: unknown) => {
+    console.warn('Could not resolve conversation for agent worker trace', {
+      jobId,
+      errorName: error instanceof Error ? error.name : 'UnknownError',
+    });
+  });
+}
 
 const {
   DATABASE_URL: databaseUrl,
@@ -144,6 +158,7 @@ try {
               phoneNumberId: message.phoneNumberId,
             });
           }
+          return marked;
         }),
         createOrder,
       }),
@@ -153,6 +168,19 @@ try {
       reply: sendAgentReply && (async (job, text, signal) => {
         const result = await sendAgentReply(job, text, signal);
         const context = { jobId: String(job.id), ...result };
+        const identity = resolveConversationIdentity(job.message);
+        if (identity) {
+          enqueueAgentTraceEvent(db, conversationKey(identity), job.id, {
+            event: 'agent.reply',
+            level: result.outcome === 'accepted' ? 'INFO' : result.outcome === 'rejected' ? 'ERROR' : 'WARNING',
+            summary: `Envío de respuesta: ${result.outcome}`,
+            details: {
+              outcome: result.outcome,
+              ...(result.outcome === 'accepted' ? { wamid: result.wamid } : {}),
+              ...('providerCode' in result && typeof result.providerCode === 'number' ? { providerCode: result.providerCode } : {}),
+            },
+          });
+        }
         if (result.outcome === 'unknown' || result.outcome === 'rejected' || result.outcome === 'lease-lost') {
           console.warn('Agent reply did not complete', context);
         } else {
@@ -166,6 +194,9 @@ try {
       },
       logSkipped(id, reason) {
         console.info('Agent job skipped', { jobId: String(id), reason });
+        traceJobEvent(String(id), {
+          event: 'agent.job.skipped', level: 'WARNING', summary: `Mensaje omitido: ${reason}`, details: { reason },
+        });
       },
       logCompleted({ id, attempts, message }) {
         console.info('Agent job processed', {
@@ -174,11 +205,26 @@ try {
           wamid: message.id,
           phoneNumberId: message.phoneNumberId,
         });
+        const identity = resolveConversationIdentity(message);
+        if (identity) enqueueAgentTraceEvent(db, conversationKey(identity), id, {
+          event: 'agent.job.completed', level: 'INFO', summary: 'Procesamiento del mensaje completado', details: { attempt: attempts },
+        });
       },
       logError(context, error) {
         console.error('Agent worker error', {
           ...context,
           ...(error === undefined ? {} : errorDetails(error)),
+        });
+        if (!context.jobId) return;
+        traceJobEvent(context.jobId, {
+          event: 'agent.worker.error', level: 'ERROR', summary: `Error del worker durante ${context.phase}`,
+          details: {
+            phase: context.phase,
+            ...(context.attempt === undefined ? {} : { attempt: context.attempt }),
+            ...(context.outcome ? { outcome: context.outcome } : {}),
+            ...(context.reason ? { reason: context.reason } : {}),
+            ...(error instanceof Error ? { errorName: error.name, errorMessage: error.message.slice(0, 400) } : {}),
+          },
         });
       },
     });

@@ -41,7 +41,7 @@ export function createProductImageSender(db: PrismaClient, sendImage: SendImage)
     const result = await sendImage(identity, imageUrl, caption, signal);
     if (result.kind === 'rejected') {
       await db.agentToolExecution.update({ where: { jobId_action: { jobId: job.id, action } }, data: { state: 'REJECTED', providerCode: result.providerCode } });
-      return { status: 'failed' as const };
+      return { status: 'failed' as const, reason: 'meta_rejected' as const, providerCode: result.providerCode };
     }
     if (result.kind === 'unknown') {
       await db.agentToolExecution.update({ where: { jobId_action: { jobId: job.id, action } }, data: { state: 'UNKNOWN' } });
