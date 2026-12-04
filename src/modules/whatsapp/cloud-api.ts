@@ -8,6 +8,14 @@ export type SendImage = (
   signal: AbortSignal,
 ) => Promise<SendTextResult>;
 
+export type SendCatalogProduct = (
+  identity: ConversationIdentity,
+  catalogId: string,
+  retailerId: string,
+  bodyText: string,
+  signal: AbortSignal,
+) => Promise<SendTextResult>;
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
@@ -104,6 +112,32 @@ export function createWhatsAppImageSender(accessToken: string, request: typeof f
       // A timeout or connection failure can occur after Meta accepted the request.
     }
 
+    return { kind: 'unknown' };
+  };
+}
+
+export function createWhatsAppCatalogProductSender(accessToken: string, request: typeof fetch = fetch): SendCatalogProduct {
+  return async ({ phoneNumberId, peer }, catalogId, retailerId, bodyText, signal) => {
+    if (!/^\d+$/.test(phoneNumberId) || !/^\d+$/.test(catalogId) || !retailerId || retailerId.length > 100 || [...bodyText].length > 1024) {
+      return { kind: 'rejected' };
+    }
+    const recipient = peer.kind === 'bsuid' ? { recipient: peer.value } : { to: peer.value };
+    try {
+      const response = await postMessage(request, accessToken, phoneNumberId, {
+        recipient_type: 'individual', ...recipient, type: 'interactive',
+        interactive: { type: 'product', body: { text: bodyText }, action: { catalog_id: catalogId, product_retailer_id: retailerId } },
+      }, signal);
+      const body: unknown = await response.json().catch(() => undefined);
+      if (!response.ok) {
+        if (response.status >= 500) return { kind: 'unknown' };
+        const providerCode = isObject(body) && isObject(body.error) && typeof body.error.code === 'number' ? body.error.code : undefined;
+        return { kind: 'rejected', providerCode };
+      }
+      const message: unknown = isObject(body) && Array.isArray(body.messages) ? body.messages[0] : undefined;
+      if (isObject(message) && typeof message.id === 'string' && message.id.startsWith('wamid.') && message.id.length <= 512) {
+        return { kind: 'accepted', wamid: message.id };
+      }
+    } catch { /* The request may time out after Meta accepts it. */ }
     return { kind: 'unknown' };
   };
 }

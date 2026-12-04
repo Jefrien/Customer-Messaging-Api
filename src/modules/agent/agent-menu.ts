@@ -11,6 +11,7 @@ export interface AgentMenuProduct {
   enabled: boolean;
   chocolateBreadAllowed: boolean;
   mediaUrls?: string[];
+  metaProductRetailerId?: string | null;
 }
 
 export const defaultAgentMenu: AgentMenuProduct[] = [
@@ -56,7 +57,7 @@ export const defaultAgentMenu: AgentMenuProduct[] = [
 export const defaultAgentMenuCategories = [...new Set(defaultAgentMenu.map((product) => product.category))];
 
 export function menuFromJson(value: Prisma.JsonValue | null | undefined): AgentMenuProduct[] {
-  if (value === null || value === undefined) return defaultAgentMenu;
+  if (value === null || value === undefined) return validateAgentMenu(defaultAgentMenu);
   return validateAgentMenu(value);
 }
 
@@ -87,6 +88,7 @@ export function validateAgentMenu(value: unknown, categories?: readonly string[]
     throw new Error('El menú debe tener entre 1 y 200 productos');
   }
   const codes = new Set<string>();
+  const metaRetailerIds = new Set<string>();
   let hasEnabledProduct = false;
   for (const item of value) {
     if (typeof item !== 'object' || item === null || Array.isArray(item)) throw new Error('Un producto del menú no es válido');
@@ -111,6 +113,14 @@ export function validateAgentMenu(value: unknown, categories?: readonly string[]
         typeof product.chocolateBreadAllowed !== 'boolean') {
       throw new Error('La categoría operativa del producto no es válida');
     }
+    if (product.metaProductRetailerId !== undefined && product.metaProductRetailerId !== null &&
+        (typeof product.metaProductRetailerId !== 'string' || !product.metaProductRetailerId.trim() || product.metaProductRetailerId.length > 100)) {
+      throw new Error('El identificador del producto en Meta no es válido');
+    }
+    if (typeof product.metaProductRetailerId === 'string') {
+      if (metaRetailerIds.has(product.metaProductRetailerId)) throw new Error('Un producto de Meta no puede vincularse a varios productos del CRM');
+      metaRetailerIds.add(product.metaProductRetailerId);
+    }
     const mediaUrls = product.mediaUrls ?? [];
     if (!Array.isArray(mediaUrls) || mediaUrls.length > 8 || mediaUrls.some((url) => {
       if (typeof url !== 'string' || url.length > 2048) return true;
@@ -119,7 +129,7 @@ export function validateAgentMenu(value: unknown, categories?: readonly string[]
     hasEnabledProduct ||= product.enabled;
   }
   if (!hasEnabledProduct) throw new Error('Debe haber al menos un producto disponible en el menú');
-  return value.map((item) => ({ ...(item as AgentMenuProduct), mediaUrls: (item as AgentMenuProduct).mediaUrls ?? [] }));
+  return value.map((item) => ({ ...(item as AgentMenuProduct), mediaUrls: (item as AgentMenuProduct).mediaUrls ?? [], metaProductRetailerId: (item as AgentMenuProduct).metaProductRetailerId ?? null }));
 }
 
 export function formatAgentMenu(products: readonly AgentMenuProduct[]) {

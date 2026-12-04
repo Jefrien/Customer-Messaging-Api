@@ -21,6 +21,7 @@ const {
   DATABASE_URL: databaseUrl,
   CONVERSATIONS_API_TOKEN: conversationsToken,
   META_ACCESS_TOKEN: metaAccessToken,
+  META_CATALOG_ID: metaCatalogId,
   WHATSAPP_MEDIA_DIR: whatsappMediaDirectory,
   REDIS_URL: redisUrl,
   AGENT_QUEUE_ENABLED: agentQueueEnabled,
@@ -93,7 +94,7 @@ const app = buildApp({
   handleEvent: handleWebhookEvent,
 }, true, { reader, contacts, media, token: conversationsToken, auth: staffAuth, send, markRead, agentControl },
 allowedOrigins.split(',').map((origin) => origin.trim()).filter(Boolean),
-{ db, auth: staffAuth, devices: pushDevices, agentConfiguration, productMediaDirectory, productMediaPublicBaseUrl });
+{ db, auth: staffAuth, devices: pushDevices, agentConfiguration, productMediaDirectory, productMediaPublicBaseUrl, metaAccessToken, metaCatalogId });
 
 app.addHook('onClose', async () => { await db.$disconnect(); });
 

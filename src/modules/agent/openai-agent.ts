@@ -5,6 +5,7 @@ import type { Agent } from './agent.ts';
 import type { ClaimedAgentJob } from './prisma-agent-queue.ts';
 import type { createCatalogImageSender } from './send-catalog-image.ts';
 import type { createProductImageSender } from './send-product-image.ts';
+import type { createMetaCatalogProductSender } from './send-meta-catalog-product.ts';
 import type { CreateOrderInput } from './create-customer-order.ts';
 import type { createCustomerOrder } from './create-customer-order.ts';
 import { recordAgentHandoff } from './create-customer-order.ts';
@@ -34,6 +35,7 @@ interface OpenAIAgentOptions {
   paymentDetails?: string;
   sendCatalogImage?: ReturnType<typeof createCatalogImageSender>;
   sendProductImage?: ReturnType<typeof createProductImageSender>;
+  sendMetaCatalogProduct?: ReturnType<typeof createMetaCatalogProductSender>;
   sendCustomMessage?: SendText;
   sendCustomImage?: SendImage;
   onThinking?: (message: IncomingMessage) => Promise<void>;
@@ -112,6 +114,16 @@ function productImageTool(menu: readonly AgentMenuProduct[]) {
   };
 }
 
+function metaCatalogProductTool(menu: readonly AgentMenuProduct[]) {
+  const linked = menu.filter((product) => product.enabled && product.metaProductRetailerId);
+  return {
+    type: 'function', name: 'send_meta_catalog_product',
+    description: 'Envía al cliente la ficha nativa de un producto desde el catálogo Meta conectado a WhatsApp. Elige el código CRM que corresponde al producto solicitado.',
+    strict: true,
+    parameters: { type: 'object', properties: { product_code: { type: 'string', enum: linked.map((product) => product.code) } }, required: ['product_code'], additionalProperties: false },
+  };
+}
+
 const humanHandoffTool = {
   type: 'function',
   name: 'request_human_handoff',
@@ -169,7 +181,7 @@ function shouldSendCatalogImage(text: string) {
     /\b(precio(?:s)?|cuanto|cuesta|cuestan|vale|valen|tamano(?:s)?|porcion(?:es)?)\b/.test(normalized);
 }
 
-export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDetails, sendCatalogImage, sendProductImage, sendCustomMessage, sendCustomImage, onThinking, createOrder, configuration }: OpenAIAgentOptions): Agent {
+export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDetails, sendCatalogImage, sendProductImage, sendMetaCatalogProduct, sendCustomMessage, sendCustomImage, onThinking, createOrder, configuration }: OpenAIAgentOptions): Agent {
   const executeCustomTool = createCustomToolExecutor(db, sendCustomMessage, sendCustomImage);
   return {
     async onIncomingMessage(message: IncomingMessage, signal: AbortSignal, job?: ClaimedAgentJob) {
@@ -241,7 +253,10 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDet
           'Solo di que la imagen fue enviada si la herramienta devuelve status="sent". Si devuelve already_sent, no la envíes de nuevo y continúa con la respuesta escrita. Si el envío falla o su resultado es unknown, dilo con claridad y comparte el enlace público del menú si está en el documento.',
         ] : ['No envíes imágenes del menú; esa herramienta está deshabilitada.']),
         ...(sendProductImage && settings?.menuItems.some((product) => product.enabled && product.mediaUrls?.length) ? [
-          'Si el cliente pide una foto de un producto específico, usa send_product_image con el código exacto del catálogo que mejor corresponda. Envía solo la primera foto guardada para ese producto. No inventes ni afirmes que enviaste una foto si la herramienta no devuelve status="sent".',
+          'Si el cliente pide una foto de un producto específico, usa send_product_image solo cuando ese producto no esté vinculado al catálogo Meta. Envía solo la primera foto guardada para ese producto. No inventes ni afirmes que enviaste una foto si la herramienta no devuelve status="sent".',
+        ] : []),
+        ...(sendMetaCatalogProduct && settings?.menuItems.some((product) => product.enabled && product.metaProductRetailerId) ? [
+          'Cuando el cliente pida ver, enviar o recibir foto de un producto específico que esté vinculado a Meta, llama send_meta_catalog_product con el código CRM correspondiente. Busca en el menú estructurado el producto que coincida con el nombre, forma y tamaño solicitados (por ejemplo, “el de 35” corresponde al producto de 35–45 porciones si esa es la única coincidencia). La tarjeta nativa del catálogo incluye la imagen y los datos de Meta. No uses esta herramienta para enviar el menú general y solo afirma que se envió si devuelve status="sent".',
         ] : []),
         ...(toolSettings.create_customer_order && createOrder ? [
           'Puedes registrar pedidos aceptados.',
@@ -277,10 +292,11 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDet
             store: false,
             instructions,
             input,
-            ...((toolSettings.send_catalog_image && sendCatalogImage) || (sendProductImage && settings?.menuItems.some((product) => product.enabled && product.mediaUrls?.length)) || (toolSettings.create_customer_order && createOrder) || toolSettings.request_human_handoff || settings?.customTools.some((tool) => tool.enabled) ? {
+            ...((toolSettings.send_catalog_image && sendCatalogImage) || (sendProductImage && settings?.menuItems.some((product) => product.enabled && product.mediaUrls?.length)) || (sendMetaCatalogProduct && settings?.menuItems.some((product) => product.enabled && product.metaProductRetailerId)) || (toolSettings.create_customer_order && createOrder) || toolSettings.request_human_handoff || settings?.customTools.some((tool) => tool.enabled) ? {
               tools: [
                 ...(toolSettings.send_catalog_image && sendCatalogImage ? [catalogImageTool] : []),
                 ...(sendProductImage && settings?.menuItems.some((product) => product.enabled && product.mediaUrls?.length) ? [productImageTool(settings.menuItems)] : []),
+                ...(sendMetaCatalogProduct && settings?.menuItems.some((product) => product.enabled && product.metaProductRetailerId) ? [metaCatalogProductTool(settings.menuItems)] : []),
                 ...(toolSettings.create_customer_order && createOrder ? [customerOrderTool(settings?.menuItems ?? defaultAgentMenu)] : []),
                 ...(toolSettings.request_human_handoff ? [humanHandoffTool] : []),
                 ...(settings?.customTools.filter((tool) => tool.enabled).map(customToolFunction) ?? []),
@@ -339,6 +355,14 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDet
               throw new Error('OpenAI returned invalid send_product_image arguments');
             }
             const result = await sendProductImage(job, (args as { product_code: string }).product_code, settings?.menuItems ?? defaultAgentMenu, signal);
+            outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
+            continue;
+          }
+          if (call.name === 'send_meta_catalog_product' && sendMetaCatalogProduct) {
+            if (typeof args !== 'object' || args === null || Array.isArray(args) || typeof (args as { product_code?: unknown }).product_code !== 'string') {
+              throw new Error('OpenAI returned invalid send_meta_catalog_product arguments');
+            }
+            const result = await sendMetaCatalogProduct(job, (args as { product_code: string }).product_code, settings?.menuItems ?? defaultAgentMenu, signal);
             outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
             continue;
           }

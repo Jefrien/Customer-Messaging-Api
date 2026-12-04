@@ -5,10 +5,11 @@ import { runAgentWorker } from './modules/agent/agent-worker.ts';
 import { createOpenAIAgent } from './modules/agent/openai-agent.ts';
 import { createAgentReplyRepository } from './modules/agent/prisma-agent-replies.ts';
 import { createAgentReplySender } from './modules/agent/send-agent-reply.ts';
-import { createWhatsAppImageSender, createWhatsAppReadReceiptSender, createWhatsAppTextSender } from './modules/whatsapp/cloud-api.ts';
+import { createWhatsAppCatalogProductSender, createWhatsAppImageSender, createWhatsAppReadReceiptSender, createWhatsAppTextSender } from './modules/whatsapp/cloud-api.ts';
 import { createAgentQueue } from './modules/agent/prisma-agent-queue.ts';
 import { createCatalogImageSender } from './modules/agent/send-catalog-image.ts';
 import { createProductImageSender } from './modules/agent/send-product-image.ts';
+import { createMetaCatalogProductSender } from './modules/agent/send-meta-catalog-product.ts';
 import { createCustomerOrder } from './modules/agent/create-customer-order.ts';
 import { createConversationAgentControl } from './modules/agent/conversation-agent-control.ts';
 import { resolveConversationIdentity } from './modules/conversations/conversation-scope.ts';
@@ -23,6 +24,7 @@ const {
   DATABASE_URL: databaseUrl,
   REDIS_URL: redisUrl,
   META_ACCESS_TOKEN: metaAccessToken,
+  META_CATALOG_ID: metaCatalogId,
   OPENAI_API_KEY: openAiApiKey,
   AGENT_ENABLED: agentEnabled = 'false',
   AGENT_MODEL: agentModel = 'gpt-6-luna',
@@ -88,6 +90,9 @@ const sendCatalogImage = metaAccessToken && sendCloudImage
   ? createCatalogImageSender(db, sendCloudImage, AGENT_MENU_IMAGE_URL)
   : undefined;
 const sendProductImage = sendCloudImage ? createProductImageSender(db, sendCloudImage) : undefined;
+const sendMetaProduct = sendCloudText && metaCatalogId && /^\d+$/.test(metaCatalogId)
+  ? createMetaCatalogProductSender(db, createWhatsAppCatalogProductSender(metaAccessToken!, fetch), metaCatalogId)
+  : undefined;
 const createOrder = createCustomerOrder(db);
 const agentControl = createConversationAgentControl(db);
 const shutdown = new AbortController();
@@ -125,7 +130,7 @@ try {
     agentTask = runAgentWorker({
       queue: createAgentQueue(db, new Date()),
       agent: createOpenAIAgent({
-        apiKey: openAiApiKey!, db, model: agentModel, paymentDetails, sendCatalogImage, sendProductImage, sendCustomMessage: sendCloudText, sendCustomImage: sendCloudImage, configuration: agentConfiguration,
+        apiKey: openAiApiKey!, db, model: agentModel, paymentDetails, sendCatalogImage, sendProductImage, sendMetaCatalogProduct: sendMetaProduct, sendCustomMessage: sendCloudText, sendCustomImage: sendCloudImage, configuration: agentConfiguration,
         onThinking: markIncomingReadAndType && (async (message) => {
           const marked = await markIncomingReadAndType(message.phoneNumberId, message.id, true);
           if (!marked) {

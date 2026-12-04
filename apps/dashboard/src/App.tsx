@@ -8,7 +8,7 @@ import {
   UserRound, Users, WandSparkles, X,
 } from 'lucide-react';
 import {
-  api, clearSession, readSession, storeSession, type AdminAssistantMessage, type AgentConfiguration, type AgentConfigurationInput, type AgentConfigurationRevision, type AgentMenuProduct, type AgentCustomTool, type AgentToolParameter,
+  api, clearSession, readSession, storeSession, type AdminAssistantMessage, type AgentConfiguration, type AgentConfigurationInput, type AgentConfigurationRevision, type AgentMenuProduct, type AgentCustomTool, type AgentToolParameter, type MetaCatalogProduct,
   type AgentState, type Conversation, type ConversationMessage, type CustomerOrder,
 } from './lib/api';
 
@@ -35,6 +35,13 @@ function messageText(message: ConversationMessage | Conversation['latestMessage'
     if (typeof body === 'string') return body;
   }
   if (typeof message.payload.body === 'string') return message.payload.body;
+  const interactive = message.payload.interactive;
+  if (typeof interactive === 'object' && interactive !== null && !Array.isArray(interactive)) {
+    const body = (interactive as Record<string, unknown>).body;
+    if (typeof body === 'object' && body !== null && !Array.isArray(body) && typeof (body as Record<string, unknown>).text === 'string') {
+      return `Producto del catálogo · ${(body as Record<string, string>).text}`;
+    }
+  }
   const labels: Record<string, string> = { image: 'Imagen', audio: 'Nota de voz', video: 'Video', document: 'Documento', sticker: 'Sticker' };
   return labels[message.type] ?? 'Mensaje';
 }
@@ -151,12 +158,23 @@ function MenuProductDrawer({ product, categories, onSave, onDelete, onClose, onU
   const [draft, setDraft] = useState(product);
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [mediaError, setMediaError] = useState('');
+  const [metaProducts, setMetaProducts] = useState<MetaCatalogProduct[]>([]);
+  const [metaLoading, setMetaLoading] = useState(false);
+  const [metaError, setMetaError] = useState('');
   const isNew = !product.code;
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
     window.addEventListener('keydown', closeOnEscape);
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [onClose]);
+  useEffect(() => {
+    let active = true;
+    setMetaLoading(true);
+    api.metaCatalogProducts().then((result) => { if (active) setMetaProducts(result.products); })
+      .catch((reason) => { if (active) setMetaError(reason instanceof Error ? reason.message : 'No se pudo cargar el catálogo de Meta.'); })
+      .finally(() => { if (active) setMetaLoading(false); });
+    return () => { active = false; };
+  }, []);
   async function uploadMedia(files: FileList | null) {
     if (!files?.length || uploadingMedia) return;
     setUploadingMedia(true);
@@ -181,6 +199,7 @@ function MenuProductDrawer({ product, categories, onSave, onDelete, onClose, onU
         <label className="field-label">Código del producto<input maxLength={64} value={draft.code} onChange={(event) => setDraft({ ...draft, code: event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_').replace(/_+/g, '_').slice(0, 64) })} placeholder="pastel_chocolate_8_porciones" /><small>Identificador único para el agente y los pedidos. Si lo cambias, los nuevos pedidos usarán el nuevo código.</small></label>
         <label className="field-label">Categoría<select value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })}>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
         <label className="field-label">Precio base<input type="number" min="0" max="1000000" step="1" value={draft.price} onChange={(event) => setDraft({ ...draft, price: Number(event.target.value) })} /><small>En quetzales. Los extras de pastel se aplican aparte.</small></label>
+        <label className="field-label">Producto en Meta<select value={draft.metaProductRetailerId ?? ''} onChange={(event) => setDraft({ ...draft, metaProductRetailerId: event.target.value || null })}><option value="">Sin vincular</option>{metaProducts.map((item) => <option key={item.retailer_id} value={item.retailer_id}>{item.name} · {item.retailer_id}{item.price ? ` · ${item.price} ${item.currency ?? ''}` : ''}</option>)}</select><small>{metaLoading ? 'Cargando productos del catálogo…' : metaError ? `${metaError} Verifica META_CATALOG_ID y permisos en el servidor.` : 'Vincula el artículo de Meta que corresponde a este producto. La sincronización del catálogo sigue siendo manual. La tarjeta de WhatsApp muestra el precio e imagen guardados en Meta; verifica que coincidan.'}</small>{draft.metaProductRetailerId && !metaProducts.some((item) => item.retailer_id === draft.metaProductRetailerId) && <small>El vínculo guardado no aparece en la lista actual de Meta.</small>}</label>
         <label className="field-label">Tipo<select value={draft.kind} onChange={(event) => setDraft({ ...draft, kind: event.target.value as AgentMenuProduct['kind'] })}><option value="regular">Producto</option><option value="instant">Preparación inmediata</option><option value="cake">Pastel</option></select></label>
         <div className="product-media-field"><div><b>Fotos del producto</b><small>Se enviará la primera foto cuando el cliente pida verla.</small></div><div className="product-media-grid">{(draft.mediaUrls ?? []).map((url, index) => <div className="product-media-thumb" key={url}><img src={url} alt={`Foto ${index + 1} de ${draft.name || 'producto'}`} /><button type="button" onClick={() => setDraft({ ...draft, mediaUrls: (draft.mediaUrls ?? []).filter((_, itemIndex) => itemIndex !== index) })} aria-label={`Quitar foto ${index + 1}`}><X size={13}/></button></div>)}<label className={`product-media-add ${uploadingMedia ? 'uploading' : ''}`}><input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={uploadingMedia || (draft.mediaUrls ?? []).length >= 8} onChange={(event) => { void uploadMedia(event.currentTarget.files); event.currentTarget.value = ''; }} /><ImageIcon size={19}/><span>{uploadingMedia ? 'Subiendo…' : 'Agregar foto'}</span></label></div>{mediaError && <small className="product-media-error">{mediaError}</small>}</div>
         {draft.kind === 'cake' && <label className="drawer-check"><input type="checkbox" checked={draft.chocolateBreadAllowed} onChange={(event) => setDraft({ ...draft, chocolateBreadAllowed: event.target.checked })} /> Permitir pan de chocolate</label>}
@@ -785,7 +804,7 @@ export function App() {
     if (!configurationDraft) return;
     setMenuProductEditor({
       code: '', category: configurationDraft.menuCategories[0] ?? '', name: '', price: 0,
-      kind: 'regular', enabled: true, chocolateBreadAllowed: false, mediaUrls: [],
+      kind: 'regular', enabled: true, chocolateBreadAllowed: false, mediaUrls: [], metaProductRetailerId: null,
     });
   }
 
@@ -903,7 +922,7 @@ export function App() {
           </section>
           <section className="settings-section products-section"><div className="settings-section-title"><div className="settings-icon"><Package size={17} /></div><div><h2>Lista de productos</h2><p>Abre un producto para cambiar sus datos y disponibilidad.</p></div><span className="menu-count">{configurationDraft.menuItems.length}</span></div>
             <div className="product-toolbar"><label className="field-label">Categoría<select value={menuCategoryFilter} onChange={(event) => setMenuCategoryFilter(event.target.value)}><option value="all">Todas las categorías</option>{configurationDraft.menuCategories.map((category) => <option key={category}>{category}</option>)}</select></label><button className="primary-button" type="button" disabled={configurationDraft.menuItems.length >= 200} onClick={createNewMenuProduct}><Plus size={15} />Agregar producto</button></div>
-            <div className="product-grid">{configurationDraft.menuItems.filter((product) => menuCategoryFilter === 'all' || product.category === menuCategoryFilter).map((product) => <button type="button" className={`product-card ${product.enabled ? '' : 'disabled'}`} key={product.code} onClick={() => setMenuProductEditor({ ...product })}><span className="product-card-category">{product.category}</span><strong>{product.name}</strong><b>Q{product.price}</b><span className="product-card-meta">{product.kind === 'cake' ? 'Pastel' : product.kind === 'instant' ? 'Preparación inmediata' : 'Producto'} · {product.enabled ? 'Disponible' : 'Desactivado'}</span><span className="product-card-edit"><Pencil size={13} /> Editar</span></button>)}{configurationDraft.menuItems.length === 0 && <EmptyState icon={Package} title="Sin productos" detail="Agrega un producto para empezar a organizar el catálogo." />}</div>
+            <div className="product-grid">{configurationDraft.menuItems.filter((product) => menuCategoryFilter === 'all' || product.category === menuCategoryFilter).map((product) => <button type="button" className={`product-card ${product.enabled ? '' : 'disabled'}`} key={product.code} onClick={() => setMenuProductEditor({ ...product })}><span className="product-card-category">{product.category}</span><strong>{product.name}</strong><b>Q{product.price}</b><span className="product-card-meta">{product.kind === 'cake' ? 'Pastel' : product.kind === 'instant' ? 'Preparación inmediata' : 'Producto'} · {product.enabled ? 'Disponible' : 'Desactivado'} · {product.metaProductRetailerId ? 'Vinculado a Meta' : 'Sin vínculo Meta'}</span><span className="product-card-edit"><Pencil size={13} /> Editar</span></button>)}{configurationDraft.menuItems.length === 0 && <EmptyState icon={Package} title="Sin productos" detail="Agrega un producto para empezar a organizar el catálogo." />}</div>
           </section>
           <div className="publish-bar menu-publish"><span><ShieldCheck size={15} /> Publicar aplica los cambios al agente y a los pedidos.</span><button type="button" className="primary-button" disabled={savingConfiguration || !configurationDirty} onClick={() => void publishConfiguration()}>{savingConfiguration ? 'Publicando…' : 'Guardar y publicar'}<Check size={16} /></button></div>
         </div>

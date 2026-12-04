@@ -47,6 +47,13 @@ function messageText(message: ConversationMessage | Conversation['latestMessage'
   const direct = payload.text;
   if (direct && typeof direct === 'object' && 'body' in direct && typeof direct.body === 'string') return direct.body;
   if (typeof payload.body === 'string') return payload.body;
+  const interactive = payload.interactive;
+  if (typeof interactive === 'object' && interactive !== null && !Array.isArray(interactive)) {
+    const body = (interactive as Record<string, unknown>).body;
+    if (typeof body === 'object' && body !== null && !Array.isArray(body) && typeof (body as Record<string, unknown>).text === 'string') {
+      return `Producto del catálogo · ${(body as Record<string, string>).text}`;
+    }
+  }
   if (message.type === 'image') return '📷 Imagen';
   if (message.type === 'audio') return '🎤 Nota de voz';
   if (message.type === 'video') return '🎬 Video';

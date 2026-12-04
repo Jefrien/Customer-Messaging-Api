@@ -21,6 +21,8 @@ export interface AdminRoutesOptions {
   agentConfiguration: AgentConfigurationStore;
   productMediaDirectory?: string;
   productMediaPublicBaseUrl: string;
+  metaAccessToken?: string;
+  metaCatalogId?: string;
 }
 
 export function buildApp(options: WhatsAppOptions, logger = false, conversations?: ConversationRoutesOptions, corsOrigins: readonly string[] = [], admin?: AdminRoutesOptions) {
@@ -64,7 +66,7 @@ export function buildApp(options: WhatsAppOptions, logger = false, conversations
   if (admin) {
     app.register(ordersRoutes, { db: admin.db, auth: admin.auth });
     app.register(notificationsRoutes, { devices: admin.devices, auth: admin.auth });
-    app.register(agentConfigurationRoutes, { auth: admin.auth, configuration: admin.agentConfiguration, db: admin.db });
+    app.register(agentConfigurationRoutes, { auth: admin.auth, configuration: admin.agentConfiguration, db: admin.db, metaAccessToken: admin.metaAccessToken, metaCatalogId: admin.metaCatalogId });
     app.register(productMediaRoutes, { auth: admin.auth, directory: admin.productMediaDirectory, publicBaseUrl: admin.productMediaPublicBaseUrl });
     app.register(agentAdminRoutes, { auth: admin.auth, configuration: admin.agentConfiguration, reader: conversations?.reader });
   }

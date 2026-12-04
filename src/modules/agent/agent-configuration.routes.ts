@@ -8,6 +8,8 @@ interface ConfigurationRoutesOptions {
   auth: ReturnType<typeof createStaffAuthService>;
   configuration: AgentConfigurationStore;
   db: PrismaClient;
+  metaAccessToken?: string;
+  metaCatalogId?: string;
 }
 
 interface ConfigurationBody {
@@ -26,6 +28,7 @@ interface ConfigurationBody {
     enabled: boolean;
     chocolateBreadAllowed: boolean;
     mediaUrls: string[];
+    metaProductRetailerId: string | null;
   }>;
   menuCategories: string[];
   tools: {
@@ -52,7 +55,7 @@ const bodySchema = {
       maxItems: 200,
       items: {
         type: 'object',
-        required: ['code', 'category', 'name', 'price', 'kind', 'enabled', 'chocolateBreadAllowed', 'mediaUrls'],
+        required: ['code', 'category', 'name', 'price', 'kind', 'enabled', 'chocolateBreadAllowed', 'mediaUrls', 'metaProductRetailerId'],
         properties: {
           code: { type: 'string', minLength: 2, maxLength: 64, pattern: '^[a-z0-9_]+$' },
           category: { type: 'string', minLength: 1, maxLength: 80 },
@@ -62,6 +65,7 @@ const bodySchema = {
           enabled: { type: 'boolean' },
           chocolateBreadAllowed: { type: 'boolean' },
           mediaUrls: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 2048 } },
+          metaProductRetailerId: { anyOf: [{ type: 'string', minLength: 1, maxLength: 100 }, { type: 'null' }] },
         },
         additionalProperties: false,
       },
@@ -91,7 +95,7 @@ function bearerToken(authorization: string | undefined) {
   return /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(authorization ?? '')?.[1];
 }
 
-export const agentConfigurationRoutes: FastifyPluginAsync<ConfigurationRoutesOptions> = async (app, { auth, configuration, db }) => {
+export const agentConfigurationRoutes: FastifyPluginAsync<ConfigurationRoutesOptions> = async (app, { auth, configuration, db, metaAccessToken, metaCatalogId }) => {
   app.addHook('onRequest', async (request, reply) => {
     const token = bearerToken(request.headers.authorization);
     if (!token || !await auth.authenticate(token)) {
@@ -103,6 +107,42 @@ export const agentConfigurationRoutes: FastifyPluginAsync<ConfigurationRoutesOpt
     current: await configuration.get(),
     history: await configuration.history(),
   }));
+
+  app.get('/admin/meta/catalog-products', async (_request, reply) => {
+    if (!metaAccessToken || !metaCatalogId || !/^\d+$/.test(metaCatalogId)) {
+      return reply.code(503).send({ message: 'Configura META_ACCESS_TOKEN y META_CATALOG_ID en el servidor para consultar el catálogo de Meta.' });
+    }
+    const products: Array<{ retailer_id: string; name: string; image_url?: string; price?: string; currency?: string; availability?: string }> = [];
+    let url = new URL(`https://graph.facebook.com/v27.0/${metaCatalogId}/products`);
+    url.searchParams.set('fields', 'retailer_id,name,image_url,price,currency,availability');
+    url.searchParams.set('limit', '100');
+    try {
+      for (let page = 0; page < 20 && products.length < 2000; page += 1) {
+        const response = await fetch(url, { headers: { Authorization: `Bearer ${metaAccessToken}` }, redirect: 'error', signal: AbortSignal.timeout(10_000) });
+        const body: unknown = await response.json();
+        if (!response.ok || typeof body !== 'object' || body === null || !('data' in body) || !Array.isArray(body.data)) {
+          return reply.code(502).send({ message: 'Meta no pudo devolver los productos del catálogo. Revisa el catálogo, token y permisos.' });
+        }
+        for (const item of body.data as Array<Record<string, unknown>>) {
+          if (typeof item.retailer_id !== 'string' || typeof item.name !== 'string') continue;
+          products.push({ retailer_id: item.retailer_id, name: item.name,
+            ...(typeof item.image_url === 'string' ? { image_url: item.image_url } : {}),
+            ...(typeof item.price === 'string' ? { price: item.price } : {}),
+            ...(typeof item.currency === 'string' ? { currency: item.currency } : {}),
+            ...(typeof item.availability === 'string' ? { availability: item.availability } : {}) });
+        }
+        const next = (body as { paging?: { next?: unknown } }).paging?.next;
+        if (typeof next !== 'string') break;
+        const nextUrl = new URL(next);
+        if (nextUrl.protocol !== 'https:' || nextUrl.hostname !== 'graph.facebook.com') break;
+        url = nextUrl;
+      }
+      products.sort((a, b) => a.name.localeCompare(b.name, 'es'));
+      return { catalogId: metaCatalogId, products };
+    } catch {
+      return reply.code(502).send({ message: 'No se pudo conectar con el catálogo de Meta. Intenta sincronizar de nuevo.' });
+    }
+  });
 
   app.get('/admin/agent/test-mode', async () => {
     const settings = await db.agentRuntimeSettings.findUnique({ where: { id: 'primary' } });

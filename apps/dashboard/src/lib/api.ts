@@ -80,6 +80,7 @@ export interface AgentMenuProduct {
   enabled: boolean;
   chocolateBreadAllowed: boolean;
   mediaUrls: string[];
+  metaProductRetailerId: string | null;
 }
 export interface AgentConfiguration {
   version: number;
@@ -104,6 +105,7 @@ export interface AgentConfigurationRevision {
 export interface AgentTestModeSettings { enabled: boolean; phoneNumber: string }
 export type AgentConfigurationInput = Pick<AgentConfiguration, 'model' | 'instructions' | 'operationalRules' | 'knowledge' | 'menuImageUrl' | 'menuItems' | 'menuCategories' | 'tools' | 'customTools'>;
 export interface AdminAssistantMessage { role: 'user' | 'assistant'; content: string }
+export interface MetaCatalogProduct { retailer_id: string; name: string; image_url?: string; price?: string; currency?: string; availability?: string }
 
 export function readSession() { return window.sessionStorage.getItem(sessionStorageKey); }
 export function storeSession(token: string) { window.sessionStorage.setItem(sessionStorageKey, token); }
@@ -167,6 +169,7 @@ export const api = {
     return body as { url: string };
   },
   agentConfiguration: () => request<{ current: AgentConfiguration; history: AgentConfigurationRevision[] }>('/admin/agent/config'),
+  metaCatalogProducts: () => request<{ catalogId: string; products: MetaCatalogProduct[] }>('/admin/meta/catalog-products'),
   agentTestMode: () => request<AgentTestModeSettings>('/admin/agent/test-mode'),
   saveAgentTestMode: (settings: AgentTestModeSettings) => request<AgentTestModeSettings>('/admin/agent/test-mode', {
     method: 'PUT', body: JSON.stringify(settings),
