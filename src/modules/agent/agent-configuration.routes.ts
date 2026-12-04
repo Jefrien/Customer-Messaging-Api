@@ -158,6 +158,7 @@ export const agentConfigurationRoutes: FastifyPluginAsync<ConfigurationRoutesOpt
       sendProductImage: Boolean(metaAccessToken && settings.menuItems.some((product) => product.enabled && product.mediaUrls?.length)),
       sendMetaCatalogProduct: Boolean(metaAccessToken && metaCatalogId && settings.menuItems.some((product) => product.enabled && product.metaProductRetailerId)),
       createOrder: settings.tools.create_customer_order,
+      managePipeline: true,
     };
     const tools = createAgentTools(settings, capabilities);
     const instructions = `${buildAgentInstructions(settings, capabilities, paymentDetails)}\n\nMODO DE PRUEBA: esta conversación es una simulación privada. Las herramientas están en modo simulado. Nunca afirmes que un mensaje, imagen, pedido o transferencia a una persona se realizó realmente. Explica brevemente qué habría hecho el agente; no ejecutes acciones externas ni escribas datos.`;
@@ -194,6 +195,9 @@ export const agentConfigurationRoutes: FastifyPluginAsync<ConfigurationRoutesOpt
           outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify({
             status: 'simulated', action: call.name,
             ...(product ? { product: product.name } : {}),
+            ...(call.name === 'move_conversation_pipeline' && typeof argumentsValue === 'object' && argumentsValue !== null && 'stage' in argumentsValue
+              ? { proposedStage: (argumentsValue as { stage?: unknown }).stage }
+              : {}),
             ...(call.name === 'create_customer_order' ? { proposedOrder: argumentsValue } : {}),
             note: 'No se envió nada, no se guardó ningún pedido y no se ejecutó ninguna acción externa.',
           }) });

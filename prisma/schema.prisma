@@ -127,6 +127,43 @@ enum AgentToolExecutionState {
   SUPPRESSED
 }
 
+enum ConversationPipelineStage {
+  NEW
+  IN_PROGRESS
+  QUOTED
+  WAITING_CUSTOMER
+  ORDER_DRAFT
+  WON
+  LOST
+}
+
+model ConversationPipelineEntry {
+  threadKey     String                    @id @db.Char(64)
+  accountId     String                    @db.VarChar(64)
+  phoneNumberId String                    @db.VarChar(64)
+  peerPhone     String?                   @db.VarChar(32)
+  peerUserId    String?                   @db.VarChar(128)
+  stage         ConversationPipelineStage @default(NEW)
+  lostReason    String?                   @db.VarChar(32)
+  updatedBy     String                    @db.VarChar(16)
+  createdAt     DateTime                  @default(now())
+  updatedAt     DateTime                  @updatedAt
+
+  @@index([stage, updatedAt], map: "pipeline_stage_updated")
+}
+
+model ConversationActivity {
+  id        BigInt   @id @default(autoincrement())
+  threadKey String   @db.Char(64)
+  actor     String   @db.VarChar(16)
+  event     String   @db.VarChar(64)
+  summary   String   @db.VarChar(512)
+  details   Json?
+  createdAt DateTime @default(now())
+
+  @@index([threadKey, id], map: "conversation_activity_thread")
+}
+
 model AgentToolExecution {
   jobId         BigInt
   job           AgentJob                  @relation(fields: [jobId], references: [messageRowId], onDelete: Cascade)

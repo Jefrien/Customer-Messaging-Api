@@ -5,6 +5,7 @@ import type { createConversationAgentControl } from '../agent/conversation-agent
 import type { ConversationAgentControl } from '../agent/conversation-agent-control.ts';
 import type { createStaffAuthService } from '../auth/staff-auth.ts';
 import type { WhatsAppMediaLibrary } from '../whatsapp/media-library.ts';
+import { createConversationPipelineService, pipelineLostReasons, pipelineStageLabels, pipelineStages, type PipelineStage } from './conversation-pipeline.ts';
 import type { createConversationSender } from './send-conversation-message.ts';
 import type { ContactDirectory, ContactNames, ConversationMessage, ConversationReader } from './conversation-reader.ts';
 import { conversationId, encodeOpaque, parseConversationId, parseListCursor, parseRowId } from './conversation-pagination.ts';
@@ -67,6 +68,7 @@ function digest(value: string) {
 export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> = async (app, { token, auth, reader, contacts, media, send, markRead, agentControl, db }) => {
   const expected = token ? digest(token) : undefined;
   const failedLogins = new Map<string, { count: number; resetAt: number }>();
+  const pipeline = db ? createConversationPipelineService(db) : undefined;
 
   app.addHook('onRequest', async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
@@ -162,6 +164,10 @@ export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> =
       contacts ? contacts.getMany(items.map((item) => item.identity)) : new Map<string, ContactNames>(),
       reader.readStates(items.map((item) => item.identity)),
     ]);
+    const pipelineEntries = db && items.length > 0
+      ? await db.conversationPipelineEntry.findMany({ where: { threadKey: { in: items.map((item) => conversationKey(item.identity)) } } })
+      : [];
+    const pipelineByThread = new Map(pipelineEntries.map((item) => [item.threadKey, item]));
     return {
       items: items.map(({ identity, latestMessage, latestIncomingRowId, ...peer }, index) => {
         const names = contactNames.get(conversationKey(identity));
@@ -176,6 +182,7 @@ export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> =
           unread: latestIncomingRowId !== null && latestIncomingRowId > (readStates.get(conversationKey(identity)) ?? 0n),
           latestMessage: serializeMessage(latestMessage),
           agentStatus: agentControl ? serializeAgentControl(agentStates[index] ?? { pausedAt: null, resumedAt: null }) : null,
+          pipelineStage: pipelineByThread.get(conversationKey(identity))?.stage ?? 'NEW',
         };
       }),
       nextCursor: rows.length > size
@@ -183,6 +190,114 @@ export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> =
         : null,
     };
   });
+
+  app.get('/pipeline', async (request, reply) => {
+    if (!db) return reply.code(503).send({ message: 'Conversation pipeline is not configured' });
+    const snapshot = await reader.latestRowId();
+    const rows = await reader.list({ snapshot, limit: 501 });
+    const items = rows.slice(0, 500);
+    const threadKeys = items.map((item) => conversationKey(item.identity));
+    const [entries, names] = await Promise.all([
+      db.conversationPipelineEntry.findMany({ where: { threadKey: { in: threadKeys } } }),
+      contacts ? contacts.getMany(items.map((item) => item.identity)) : new Map<string, ContactNames>(),
+    ]);
+    const [agentStates, readStates] = await Promise.all([
+      agentControl ? agentControl.list(items.map((item) => item.identity)) : [],
+      reader.readStates(items.map((item) => item.identity)),
+    ]);
+    const pipelineByThread = new Map(entries.map((item) => [item.threadKey, item]));
+    return {
+      items: items.map(({ identity, peerPhone, peerUserId, latestMessage, latestIncomingRowId }, index) => {
+        const threadKey = conversationKey(identity);
+        const entry = pipelineByThread.get(threadKey);
+        const contact = names.get(threadKey);
+        return {
+          id: conversationId(identity),
+          accountId: identity.accountId,
+          phoneNumberId: identity.phoneNumberId,
+          metaName: contact?.metaName ?? null,
+          customName: contact?.customName ?? null,
+          displayName: contact?.customName || contact?.metaName || peerPhone || peerUserId || 'Contacto',
+          peerPhone,
+          peerUserId,
+          unread: latestIncomingRowId !== null && latestIncomingRowId > (readStates.get(threadKey) ?? 0n),
+          latestMessage: serializeMessage(latestMessage),
+          agentStatus: agentControl ? serializeAgentControl(agentStates[index] ?? { pausedAt: null, resumedAt: null }) : null,
+          stage: entry?.stage ?? 'NEW',
+          pipelineStage: entry?.stage ?? 'NEW',
+          lostReason: entry?.lostReason ?? null,
+          lastActivityAt: latestMessage.sentAt ?? latestMessage.receivedAt,
+          updatedAt: entry?.updatedAt ?? latestMessage.receivedAt,
+        };
+      }),
+      hasMore: rows.length > 500,
+    };
+  });
+
+  app.patch<{ Params: { id: string }; Body: { stage: PipelineStage; lostReason: string | null; note: string | null } }>(
+    '/conversations/:id/pipeline',
+    {
+      schema: {
+        params: conversationParams,
+        body: {
+          type: 'object',
+          required: ['stage', 'lostReason', 'note'],
+          properties: {
+            stage: { type: 'string', enum: pipelineStages },
+            lostReason: { anyOf: [{ type: 'string', enum: pipelineLostReasons }, { type: 'null' }] },
+            note: { anyOf: [{ type: 'string', maxLength: 500 }, { type: 'null' }] },
+          },
+          additionalProperties: false,
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!pipeline) return reply.code(503).send({ message: 'Conversation pipeline is not configured' });
+      const identity = parseConversationId(request.params.id);
+      if (!identity || !await reader.exists(identity)) return reply.code(404).send({ message: 'Conversation not found' });
+      if (request.body.stage === 'LOST' && !request.body.lostReason) {
+        return reply.code(400).send({ message: 'Elige un motivo para marcar la oportunidad como perdida' });
+      }
+      const result = await pipeline.move(identity, {
+        actor: 'STAFF', stage: request.body.stage,
+        lostReason: request.body.lostReason as typeof pipelineLostReasons[number] | null,
+        note: request.body.note,
+      });
+      return { ...result, stageLabel: pipelineStageLabels[request.body.stage] };
+    },
+  );
+
+  app.get<{ Params: { id: string }; Querystring: { limit?: string; before?: string } }>(
+    '/conversations/:id/activities',
+    {
+      schema: {
+        params: conversationParams,
+        querystring: {
+          type: 'object', properties: {
+            limit: { type: 'string', pattern: '^(?:[1-9]|[1-9][0-9]|100)$' },
+            before: { type: 'string', pattern: '^\\d{1,20}$' },
+          }, additionalProperties: false,
+        },
+      },
+    },
+    async (request, reply) => {
+      if (!db) return reply.code(503).send({ message: 'Conversation activity is not configured' });
+      const identity = parseConversationId(request.params.id);
+      if (!identity || !await reader.exists(identity)) return reply.code(404).send({ message: 'Conversation not found' });
+      const before = request.query.before ? BigInt(request.query.before) : undefined;
+      const size = Number(request.query.limit ?? '100');
+      const rows = await db.conversationActivity.findMany({
+        where: { threadKey: conversationKey(identity), ...(before === undefined ? {} : { id: { lt: before } }) },
+        orderBy: { id: 'desc' }, take: size + 1,
+        select: { id: true, actor: true, event: true, summary: true, details: true, createdAt: true },
+      });
+      const items = rows.slice(0, size).reverse();
+      return {
+        items: items.map((item) => ({ ...item, id: item.id.toString() })),
+        nextCursor: rows.length > size ? items[0]?.id.toString() ?? null : null,
+      };
+    },
+  );
 
   app.patch<{ Params: { id: string }; Body: { name: string | null } }>(
     '/conversations/:id/contact',

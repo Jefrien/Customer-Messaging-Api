@@ -14,6 +14,7 @@ import { createMetaCatalogProductSender } from './modules/agent/send-meta-catalo
 import { createCustomerOrder } from './modules/agent/create-customer-order.ts';
 import { createConversationAgentControl } from './modules/agent/conversation-agent-control.ts';
 import { conversationKey, resolveConversationIdentity } from './modules/conversations/conversation-scope.ts';
+import { createConversationPipelineService } from './modules/conversations/conversation-pipeline.ts';
 import { createPushDeviceDirectory } from './modules/notifications/push-device-directory.ts';
 import { createFirebaseFcmSender } from './modules/notifications/firebase-fcm.ts';
 import { runPushNotificationWorker } from './modules/notifications/push-notification-worker.ts';
@@ -75,6 +76,7 @@ if (agentEnabled === 'true' && !metaAccessToken) {
 }
 
 const db = createPrismaClient(databaseUrl);
+const conversationPipeline = createConversationPipelineService(db);
 const agentConfiguration = createAgentConfigurationStore(db, async () => ({
   model: agentModel,
   instructions: '',
@@ -161,6 +163,7 @@ try {
           return marked;
         }),
         createOrder,
+        movePipeline: conversationPipeline.move,
       }),
       concurrency,
       signal: shutdown.signal,

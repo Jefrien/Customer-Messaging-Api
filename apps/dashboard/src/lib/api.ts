@@ -39,6 +39,23 @@ export interface Conversation {
   unread: boolean;
   latestMessage: Omit<ConversationMessage, 'deliveryStatus'>;
   agentStatus: AgentState | null;
+  pipelineStage: PipelineStage;
+}
+export type PipelineStage = 'NEW' | 'IN_PROGRESS' | 'QUOTED' | 'WAITING_CUSTOMER' | 'ORDER_DRAFT' | 'WON' | 'LOST';
+export type PipelineLostReason = 'NO_RESPONSE' | 'PRICE' | 'DATE_UNAVAILABLE' | 'BOUGHT_ELSEWHERE' | 'NOT_INTERESTED' | 'OTHER';
+export interface PipelineCard extends Conversation {
+  stage: PipelineStage;
+  lostReason: PipelineLostReason | null;
+  lastActivityAt: string;
+  updatedAt: string;
+}
+export interface ConversationActivity {
+  id: string;
+  actor: 'AGENT' | 'STAFF' | 'SYSTEM';
+  event: string;
+  summary: string;
+  details: Record<string, unknown> | null;
+  createdAt: string;
 }
 export interface CustomerOrder {
   id: string;
@@ -144,6 +161,11 @@ export const api = {
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
   conversations: () => request<ApiPage<Conversation>>('/conversations?limit=100'),
   messages: (id: string, cursor?: string) => request<ApiPage<ConversationMessage>>(`/conversations/${encodeURIComponent(id)}/messages?limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`),
+  activities: (id: string) => request<ApiPage<ConversationActivity>>(`/conversations/${encodeURIComponent(id)}/activities?limit=100`),
+  pipeline: () => request<{ items: PipelineCard[]; hasMore: boolean }>('/pipeline'),
+  movePipeline: (id: string, stage: PipelineStage, lostReason: PipelineLostReason | null = null) => request<{ status: string; stage: PipelineStage }>(`/conversations/${encodeURIComponent(id)}/pipeline`, {
+    method: 'PATCH', body: JSON.stringify({ stage, lostReason, note: null }),
+  }),
   agentTrace: (id: string, before?: string) => request<ApiPage<AgentTraceEvent>>(`/conversations/${encodeURIComponent(id)}/agent/trace?limit=100${before ? `&before=${encodeURIComponent(before)}` : ''}`),
   mediaBlob: async (conversationId: string, wamid: string) => {
     const token = readSession();

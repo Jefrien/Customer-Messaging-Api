@@ -3,18 +3,47 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   Activity, ArrowLeft, BookOpen, Bot, Check, CheckCheck, ChevronRight,
-  ClipboardList, Clock3, FileText, Image as ImageIcon, Inbox, LogOut, MessageCircle,
+  ClipboardList, Clock3, Columns3, FileText, Image as ImageIcon, Inbox, LogOut, MessageCircle,
   MessageSquare, MoreHorizontal, Package, Pencil, Phone, Plus, RotateCcw, Search, Send, Settings2, ShieldCheck, Sparkles,
   UserRound, Users, WandSparkles, X,
 } from 'lucide-react';
 import {
   api, clearSession, readSession, storeSession, type AdminAssistantMessage, type AgentConfiguration, type AgentConfigurationInput, type AgentConfigurationRevision, type AgentMenuProduct, type AgentCustomTool, type AgentToolParameter, type MetaCatalogProduct,
-  type AgentState, type AgentTraceEvent, type Conversation, type ConversationMessage, type CustomerOrder,
+  type AgentState, type AgentTraceEvent, type Conversation, type ConversationActivity, type ConversationMessage, type CustomerOrder, type PipelineCard, type PipelineLostReason, type PipelineStage,
 } from './lib/api';
 
 type AdminUser = { id: string; email: string; role: 'ADMIN' };
-type Page = 'inbox' | 'contacts' | 'orders' | 'menu' | 'agent' | 'settings';
+type Page = 'inbox' | 'contacts' | 'orders' | 'pipeline' | 'menu' | 'agent' | 'settings';
 type OrderView = 'pending' | 'registered';
+
+const pipelineStages: Array<{ id: PipelineStage; label: string }> = [
+  { id: 'NEW', label: 'Nuevo' }, { id: 'IN_PROGRESS', label: 'En conversación' },
+  { id: 'QUOTED', label: 'Cotización enviada' }, { id: 'WAITING_CUSTOMER', label: 'Esperando respuesta' },
+  { id: 'ORDER_DRAFT', label: 'Pedido en borrador' }, { id: 'WON', label: 'Ganado / registrado' },
+  { id: 'LOST', label: 'Perdido' },
+];
+const pipelineLostReasons: Array<{ id: PipelineLostReason; label: string }> = [
+  { id: 'NO_RESPONSE', label: 'Dejó de responder' }, { id: 'PRICE', label: 'Precio' },
+  { id: 'DATE_UNAVAILABLE', label: 'Fecha no disponible' }, { id: 'BOUGHT_ELSEWHERE', label: 'Compró en otro lugar' },
+  { id: 'NOT_INTERESTED', label: 'Ya no le interesa' }, { id: 'OTHER', label: 'Otro motivo' },
+];
+
+function PipelineBoard({ items, loading, onOpen, onMove, onLose }: {
+  items: PipelineCard[];
+  loading: boolean;
+  onOpen: (item: PipelineCard) => void;
+  onMove: (id: string, stage: PipelineStage) => void;
+  onLose: (item: PipelineCard) => void;
+}) {
+  return <section className="page-workspace pipeline-page"><header className="page-heading"><div><span className="eyebrow">SEGUIMIENTO COMERCIAL</span><h1>Pipeline</h1><p>Avance de las conversaciones desde la primera consulta hasta el pedido registrado.</p></div><div className="page-count"><Columns3 size={17} />{items.length} oportunidades</div></header>{loading ? <div className="page-loading">Cargando pipeline…</div> : <div className="pipeline-columns">{pipelineStages.map((stage) => {
+    const cards = items.filter((item) => item.stage === stage.id);
+    return <section className="pipeline-column" key={stage.id}><header><h2>{stage.label}</h2><span>{cards.length}</span></header><div className="pipeline-cards">{cards.map((item) => <article className="pipeline-card" key={item.id}><button className="pipeline-card-main" onClick={() => onOpen(item)}><b>{item.displayName}</b><span>{item.peerPhone || item.peerUserId || 'WhatsApp'}</span><small>{messageText(item.latestMessage)} · {timeLabel(item.latestMessage.sentAt ?? item.latestMessage.receivedAt)}</small></button>{item.stage === 'LOST' && item.lostReason && <span className="pipeline-lost-reason">{pipelineLostReasons.find((reason) => reason.id === item.lostReason)?.label ?? 'Otro motivo'}</span>}<div className="pipeline-card-actions"><select value={item.stage} aria-label={`Etapa de ${item.displayName}`} onChange={(event) => { const next = event.target.value as PipelineStage; if (next === 'LOST') onLose(item); else onMove(item.id, next); }}>{pipelineStages.filter((option) => option.id !== 'LOST').map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}{item.stage === 'LOST' && <option value="LOST">Perdido</option>}</select>{item.stage !== 'LOST' && <button onClick={() => onLose(item)}>Marcar perdido</button>}</div></article>)}</div>{cards.length === 0 && <p className="pipeline-column-empty">Sin oportunidades</p>}</section>;
+  })}</div>}</section>;
+}
+
+function InternalActivity({ activity }: { activity: ConversationActivity }) {
+  return <div className="pipeline-activity-row"><span>{activity.summary}</span><time>{timeLabel(activity.createdAt)}</time></div>;
+}
 
 function initials(value: string) {
   return value.trim().split(/[\s@]+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join('') || 'C';
@@ -263,6 +292,11 @@ export function App() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
+  const [conversationActivities, setConversationActivities] = useState<ConversationActivity[]>([]);
+  const [pipelineCards, setPipelineCards] = useState<PipelineCard[]>([]);
+  const [loadingPipeline, setLoadingPipeline] = useState(false);
+  const [lostTarget, setLostTarget] = useState<PipelineCard | null>(null);
+  const [lostReason, setLostReason] = useState<PipelineLostReason>('NO_RESPONSE');
   const [messageCursor, setMessageCursor] = useState<string | null>(null);
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [agentState, setAgentState] = useState<AgentState | null>(null);
@@ -389,10 +423,17 @@ export function App() {
     setConversations((await api.conversations()).items);
   }, []);
 
+  const refreshPipeline = useCallback(async () => {
+    setLoadingPipeline(true);
+    try { setPipelineCards((await api.pipeline()).items); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo cargar el pipeline'); }
+    finally { setLoadingPipeline(false); }
+  }, []);
+
   const refreshMessages = useCallback(async (id: string, spinner = false) => {
     if (spinner) setLoadingMessages(true);
     try {
-      const [pageResult, state] = await Promise.all([api.messages(id), api.agent(id).catch(() => null)]);
+      const [pageResult, state, activities] = await Promise.all([api.messages(id), api.agent(id).catch(() => null), api.activities(id).catch(() => ({ items: [], nextCursor: null }))]);
       const orderedMessages = pageResult.items.slice().reverse();
       const history = historyRef.current;
       if (spinner) stickToBottomRef.current = true;
@@ -403,6 +444,7 @@ export function App() {
       });
       setMessageCursor(pageResult.nextCursor);
       setAgentState(state);
+      setConversationActivities(activities.items.slice().reverse());
       const lastIncoming = pageResult.items.find((message) => message.origin === 'CUSTOMER');
       if (lastIncoming && lastReadWamid.current.get(id) !== lastIncoming.wamid) {
         void api.markRead(id, lastIncoming.wamid).then(() => {
@@ -414,6 +456,15 @@ export function App() {
       setError(reason instanceof Error ? reason.message : 'No se pudo cargar la conversación');
     } finally { if (spinner) setLoadingMessages(false); }
   }, [refreshConversations]);
+
+  const movePipeline = useCallback(async (id: string, stage: PipelineStage, reason: PipelineLostReason | null = null) => {
+    try {
+      await api.movePipeline(id, stage, reason);
+      await Promise.all([refreshPipeline(), refreshConversations()]);
+      if (selectedId === id) await refreshMessages(id);
+      setNotice(`Conversación movida a ${pipelineStages.find((item) => item.id === stage)?.label ?? stage}`);
+    } catch (error) { setError(error instanceof Error ? error.message : 'No se pudo mover la conversación'); }
+  }, [refreshPipeline, refreshConversations, refreshMessages, selectedId]);
 
   const loadOlderMessages = useCallback(async () => {
     if (!selectedId || !messageCursor || loadingOlderMessages) return;
@@ -511,7 +562,7 @@ export function App() {
       history.scrollTop = history.scrollHeight;
       stickToBottomRef.current = false;
     }
-  }, [messages, selectedId]);
+  }, [messages, conversationActivities, selectedId]);
 
   useEffect(() => {
     if (!notice && !error) return;
@@ -527,6 +578,7 @@ export function App() {
   }, []);
 
   useEffect(() => { if (page === 'orders' && user) void loadOrders(orderView); }, [page, orderView, user, loadOrders]);
+  useEffect(() => { if (page === 'pipeline' && user) void refreshPipeline(); }, [page, user, refreshPipeline]);
 
   const loadConfiguration = useCallback(async () => {
     setLoadingConfiguration(true);
@@ -655,7 +707,7 @@ export function App() {
     try {
       await api.registerOrder(order.id);
       setNotice('Pedido movido a Registrados');
-      await loadOrders(orderView);
+      await Promise.all([loadOrders(orderView), refreshPipeline()]);
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo actualizar el pedido'); }
     finally { setRegisteringOrder(null); }
   }
@@ -957,6 +1009,7 @@ export function App() {
     { key: 'inbox', label: 'Bandeja', icon: Inbox, count: unreadCount },
     { key: 'contacts', label: 'Contactos', icon: Users, count: conversations.length },
     { key: 'orders', label: 'Pedidos', icon: ClipboardList },
+    { key: 'pipeline', label: 'Pipeline', icon: Columns3 },
     { key: 'menu', label: 'Productos', icon: Package },
     { key: 'agent', label: 'Agente', icon: WandSparkles },
     { key: 'settings', label: 'Ajustes', icon: Settings2 },
@@ -992,9 +1045,11 @@ export function App() {
 
       <section className="chat-workspace">
         {!selected ? <div className="chat-welcome"><div className="welcome-symbol"><MessageCircle size={32} /><span><Sparkles size={16} /></span></div><span className="eyebrow">CRM · DULCE TENTACIÓN</span><h2>Conversaciones<br /><em>conectadas.</em></h2><p>Selecciona un chat para ver el historial, responder y administrar al agente.</p><div className="welcome-metrics"><div><b>{conversations.length}</b><span>conversaciones</span></div><i /><div><b>{unreadCount}</b><span>por atender</span></div></div></div> : <>
-          <header className="chat-header"><button className="mobile-back icon-button" onClick={() => setMobileChatOpen(false)} aria-label="Volver a la bandeja"><ArrowLeft size={19} /></button><div className="person-avatar tone-1 large-avatar">{initials(selected.displayName)}</div><div className="chat-heading-copy"><strong>{selected.displayName}</strong><span><Phone size={12} />{selected.peerPhone || selected.peerUserId || 'WhatsApp'}</span></div><span className="chat-channel"><span /> WhatsApp conectado</span><button className="icon-button agent-trace-trigger" onClick={() => setAgentTraceOpen(true)} aria-label="Ver actividad del agente" title="Actividad del agente"><Activity size={18} /></button><button className="icon-button"><MoreHorizontal size={19} /></button></header>
+          <header className="chat-header"><button className="mobile-back icon-button" onClick={() => setMobileChatOpen(false)} aria-label="Volver a la bandeja"><ArrowLeft size={19} /></button><div className="person-avatar tone-1 large-avatar">{initials(selected.displayName)}</div><div className="chat-heading-copy"><strong>{selected.displayName}</strong><span><Phone size={12} />{selected.peerPhone || selected.peerUserId || 'WhatsApp'}</span></div><span className="pipeline-stage-badge">{pipelineStages.find((item) => item.id === selected.pipelineStage)?.label ?? 'Nuevo'}</span><span className="chat-channel"><span /> WhatsApp conectado</span><button className="icon-button agent-trace-trigger" onClick={() => setAgentTraceOpen(true)} aria-label="Ver actividad del agente" title="Actividad del agente"><Activity size={18} /></button><button className="icon-button"><MoreHorizontal size={19} /></button></header>
           {agentState?.status !== 'enabled' && <div className="takeover-notice"><div><UserRound size={15} /><span><b>{agentState?.status === 'disabled' ? 'Agente bloqueado para este contacto' : 'El equipo tiene el control'}</b><small>{agentState?.status === 'disabled' ? 'Solo se habilita desde Contactos.' : 'El agente está pausado para esta conversación.'}</small></span></div>{agentState?.status === 'paused' && <button onClick={() => void toggleAgent()}>Reactivar</button>}</div>}
-          <div className="message-history" ref={historyRef} onScroll={(event) => { if (event.currentTarget.scrollTop < 100) void loadOlderMessages(); }}><div className="history-date">MENSAJES RECIENTES</div>{loadingOlderMessages && <div className="history-loading">Cargando mensajes anteriores…</div>}{loadingMessages ? <div className="history-loading">Cargando historial…</div> : messages.length === 0 ? <EmptyState icon={MessageCircle} title="Aún no hay mensajes" detail="Los mensajes aparecerán aquí cuando estén disponibles." /> : messages.map((message) => {
+          <div className="message-history" ref={historyRef} onScroll={(event) => { if (event.currentTarget.scrollTop < 100) void loadOlderMessages(); }}><div className="history-date">MENSAJES RECIENTES</div>{loadingOlderMessages && <div className="history-loading">Cargando mensajes anteriores…</div>}{loadingMessages ? <div className="history-loading">Cargando historial…</div> : messages.length === 0 && conversationActivities.length === 0 ? <EmptyState icon={MessageCircle} title="Aún no hay mensajes" detail="Los mensajes aparecerán aquí cuando estén disponibles." /> : [...messages.map((message) => ({ kind: 'message' as const, at: message.sentAt ?? message.receivedAt, key: message.wamid, message })), ...conversationActivities.map((activity) => ({ kind: 'activity' as const, at: activity.createdAt, key: `activity-${activity.id}`, activity }))].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).map((entry) => {
+            if (entry.kind === 'activity') return <InternalActivity key={entry.key} activity={entry.activity} />;
+            const message = entry.message;
             const outgoing = message.origin !== 'CUSTOMER';
             return <div key={message.wamid} className={`message-row ${outgoing ? 'outgoing' : 'incoming'}`}><div className="message-bubble">{!outgoing && <span className="message-author">{selected.displayName}</span>}{['image', 'audio'].includes(message.type) ? <Media conversationId={selected.id} message={message} onOpenImage={setImagePreviewUrl} onImageLoad={() => { if (message.wamid === messages.at(-1)?.wamid && historyRef.current) historyRef.current.scrollTop = historyRef.current.scrollHeight; }} /> : <p>{messageText(message)}</p>}{typeof message.payload.caption === 'string' && <small className="media-caption">{message.payload.caption}</small>}<footer><time>{timeLabel(message.sentAt ?? message.receivedAt)}</time>{outgoing && <CheckCheck size={13} />}</footer></div></div>;
           })}{agentState?.status === 'enabled' && agentState.isResponding && <div className="message-row incoming" role="status" aria-live="polite"><div className="agent-typing-indicator"><span>El agente está respondiendo</span><i><b /><b /><b /></i></div></div>}<div aria-hidden="true" /></div>
@@ -1013,6 +1068,8 @@ export function App() {
     </>}
 
     {page === 'contacts' && <section className="page-workspace contacts-page"><header className="page-heading"><div><span className="eyebrow">DIRECTORIO DEL CRM</span><h1>Contactos</h1><p>Administra los nombres y el acceso del agente por contacto.</p></div><div className="page-count"><Users size={17} />{conversations.length} contactos</div></header><label className="search-input contacts-search"><Search size={16} /><input placeholder="Buscar por nombre o teléfono" value={search} onChange={(event) => setSearch(event.target.value)} /></label><div className="contact-table"><div className="table-head"><span>CONTACTO</span><span>TELÉFONO / BSUID</span><span>ÚLTIMO MENSAJE</span><span>ESTADO</span><span>AGENTE IA</span><span /></div>{filteredConversations.map((conversation, index) => <div className="contact-row" key={conversation.id}><div className="contact-table-person"><div className={`person-avatar tone-${index % 5}`}>{initials(conversation.displayName)}</div><span><b>{conversation.displayName}</b><small>{conversation.customName ? 'Nombre personalizado' : conversation.metaName ? 'Nombre de WhatsApp' : 'Sin nombre de perfil'}</small></span></div><span className="table-secondary">{conversation.peerPhone || conversation.peerUserId || '—'}</span><span className="table-secondary">{timeLabel(conversation.latestMessage.sentAt ?? conversation.latestMessage.receivedAt)}</span><span className={`contact-state ${conversation.unread ? 'new' : ''}`}>{conversation.unread ? 'Por atender' : 'Al día'}</span><button className={`contact-agent-toggle ${conversation.agentStatus?.status === 'disabled' ? 'disabled' : ''}`} onClick={() => void toggleContactAgent(conversation)}>{conversation.agentStatus?.status === 'disabled' ? 'Bloqueado' : 'Activo'}</button><button className="table-edit" onClick={() => beginContactEdit(conversation)}><Pencil size={14} /> Editar</button></div>)}{filteredConversations.length === 0 && <EmptyState icon={Users} title="No hay contactos" detail="Los contactos aparecen con sus conversaciones." />}</div></section>}
+
+    {page === 'pipeline' && <PipelineBoard items={pipelineCards} loading={loadingPipeline} onOpen={openConversation} onMove={(id, stage) => void movePipeline(id, stage)} onLose={setLostTarget} />}
 
     {page === 'orders' && <section className="page-workspace orders-page"><header className="page-heading"><div><span className="eyebrow">SEGUIMIENTO</span><h1>Pedidos</h1><p>Revisa los pedidos guardados por el agente y márcalos cuando estén registrados.</p></div><div className="page-count"><ClipboardList size={17} />{orders.length} {orderView === 'pending' ? 'pendientes' : 'registrados'}</div></header><div className="orders-tabs"><button className={orderView === 'pending' ? 'active' : ''} onClick={() => setOrderView('pending')}>Pendientes</button><button className={orderView === 'registered' ? 'active' : ''} onClick={() => setOrderView('registered')}>Registrados</button></div>{loadingOrders ? <div className="page-loading">Cargando pedidos…</div> : orders.length === 0 ? <EmptyState icon={ClipboardList} title={orderView === 'pending' ? 'No hay pedidos pendientes' : 'Aún no hay pedidos registrados'} detail="Los nuevos pedidos aparecerán aquí." /> : <div className="orders-grid">{orders.map((order) => <article className="order-card" key={order.id}><header><div><span className="order-ref">{order.reference}</span><h2>{order.customerName}</h2><span>{order.peerPhone || 'Sin número de teléfono'}</span></div><span className={`order-label ${orderView}`}>{orderView === 'pending' ? 'Pendiente' : 'Registrado'}</span></header><div className="order-meta"><span><Clock3 size={13} />{new Date(order.requestedAt).toLocaleString('es-GT', { dateStyle: 'medium', timeStyle: 'short' })}</span><span>{order.fulfillment === 'delivery' ? 'Entrega' : 'Recoger en local'}</span></div><ul>{order.items.map((item) => <li key={item.id}><span><b>{item.quantity}×</b> {item.name}</span><strong>Q{item.lineTotal}</strong></li>)}</ul>{order.deliveryAddress && <p className="order-note"><b>Dirección:</b> {order.deliveryAddress}</p>}{order.customerNotes && <p className="order-note"><b>Notas:</b> {order.customerNotes}</p>}<footer><span>{order.paymentStatus === 'PENDING' ? 'Pago pendiente' : order.paymentStatus === 'VERIFIED' ? 'Pago verificado' : 'Pago opcional'} · <b>Q{order.total}</b></span>{orderView === 'pending' && <button disabled={registeringOrder === order.id} onClick={() => void registerOrder(order)}>{registeringOrder === order.id ? 'Guardando…' : 'Pedido registrado'}</button>}</footer></article>)}</div>}</section>}
 
@@ -1068,9 +1125,10 @@ export function App() {
     {agentTraceOpen && selected && <div className="agent-trace-backdrop" onClick={() => setAgentTraceOpen(false)}><aside className="agent-trace-panel" role="dialog" aria-modal="true" aria-labelledby="agent-trace-title" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">REGISTRO INTERNO · {selected.displayName}</span><h2 id="agent-trace-title">Actividad del agente</h2><p>Herramientas, resultados y errores por mensaje. No guarda el contenido completo del chat.</p></div><button className="icon-button" onClick={() => setAgentTraceOpen(false)} aria-label="Cerrar actividad"><X size={18} /></button></header><div className="agent-trace-toolbar"><span><Activity size={14} />{agentTraceEvents.length} eventos recientes</span><button className={agentTraceErrorsOnly ? 'active' : ''} onClick={() => setAgentTraceErrorsOnly((current) => !current)}>{agentTraceErrorsOnly ? 'Ver todos' : 'Solo errores'}</button></div>{agentTraceError && <div className="agent-trace-error">{agentTraceError}</div>}<div className="agent-trace-list">{agentTraceCursor && <button className="agent-trace-older" disabled={agentTraceLoading} onClick={() => void loadOlderAgentTrace()}>{agentTraceLoading ? 'Cargando…' : 'Cargar actividad anterior'}</button>}{agentTraceLoading && agentTraceEvents.length === 0 ? <div className="agent-trace-empty">Cargando actividad…</div> : agentTraceEvents.filter((item) => !agentTraceErrorsOnly || item.level === 'ERROR' || item.level === 'WARNING').map((item) => <article className={`agent-trace-event ${item.level.toLowerCase()}`} key={item.id}><div className="agent-trace-marker"><i /></div><div className="agent-trace-content"><div className="agent-trace-event-head"><b>{item.summary}</b><time>{new Date(item.createdAt).toLocaleString('es-GT', { dateStyle: 'short', timeStyle: 'medium' })}</time></div><span className="agent-trace-meta">{item.event}{item.jobId ? ` · mensaje ${item.jobId}` : ''}</span>{item.details && <details><summary>Ver detalles</summary><pre>{JSON.stringify(item.details, null, 2)}</pre></details>}</div></article>)}{agentTraceEvents.length === 0 && !agentTraceLoading && !agentTraceError && <div className="agent-trace-empty">Aún no hay eventos del agente en esta conversación.</div>}</div><footer><button className="secondary-button" onClick={() => selectedId && void refreshAgentTrace(selectedId, true)} disabled={agentTraceLoading}>Actualizar actividad</button></footer></aside></div>}
     {proposalReviewOpen && adminProposal && configuration && <div className="modal-backdrop proposal-review-backdrop" onClick={() => setProposalReviewOpen(false)}><section className="proposal-review-dialog" role="dialog" aria-modal="true" aria-labelledby="proposal-review-title" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">REVISIÓN DE CAMBIOS</span><h2 id="proposal-review-title">Propuesta del asistente</h2><p>Revisa lo que cambiará en la versión {configuration.version + 1} antes de publicarla.</p></div><button className="icon-button" onClick={() => setProposalReviewOpen(false)} aria-label="Cerrar"><X size={18} /></button></header><div className="proposal-change-list">{configurationProposalChanges(configuration, adminProposal).map((change, index) => <article className="proposal-change" key={`${change.label}-${index}`}><b>{change.label}</b><div><span>Actual</span><pre>{change.before}</pre></div><div><span>Propuesto</span><pre>{change.after}</pre></div></article>)}{configurationProposalChanges(configuration, adminProposal).length === 0 && <p>No hay cambios para publicar.</p>}</div><footer><button type="button" className="secondary-button" onClick={() => setProposalReviewOpen(false)}>Seguir editando</button><button type="button" className="secondary-button" onClick={() => { setAdminProposal(null); setProposalReviewOpen(false); }}>Descartar propuesta</button><button type="button" className="primary-button" disabled={savingConfiguration || configurationProposalChanges(configuration, adminProposal).length === 0} onClick={() => void applyAdminProposal()}>{savingConfiguration ? 'Publicando…' : 'Aprobar y publicar'}<Check size={15} /></button></footer></section></div>}
     {contactEdit && <div className="modal-backdrop" onClick={() => setContactEdit(null)}><section className="contact-modal" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">CONTACTO</span><h2>Editar nombre</h2></div><button className="icon-button" onClick={() => setContactEdit(null)} aria-label="Cerrar"><X size={18} /></button></header><p>El nombre personalizado será visible para todos los administradores.</p><form onSubmit={(event) => void saveContact(event)}><label className="field-label">Nombre visible<input autoFocus maxLength={160} value={contactName} onChange={(event) => setContactName(event.target.value)} placeholder={contactEdit.metaName || contactEdit.peerPhone || 'Nombre del contacto'} /></label><small>{contactEdit.metaName ? `Nombre de WhatsApp: ${contactEdit.metaName}` : 'No hay nombre de perfil de WhatsApp.'} Vacía el campo para volver al nombre o número original.</small><footer><button type="button" className="secondary-button" onClick={() => setContactEdit(null)}>Cancelar</button><button className="primary-button" disabled={savingContact}>{savingContact ? 'Guardando…' : 'Guardar nombre'}</button></footer></form></section></div>}
+    {lostTarget && <div className="modal-backdrop" onClick={() => setLostTarget(null)}><section className="contact-modal pipeline-lost-dialog" role="dialog" aria-modal="true" aria-labelledby="pipeline-lost-title" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">PIPELINE</span><h2 id="pipeline-lost-title">Marcar como perdido</h2></div><button className="icon-button" onClick={() => setLostTarget(null)} aria-label="Cerrar"><X size={18}/></button></header><p>El motivo se guardará como nota interna para el equipo.</p><label className="field-label">Motivo<select value={lostReason} onChange={(event) => setLostReason(event.target.value as PipelineLostReason)}>{pipelineLostReasons.map((reason) => <option key={reason.id} value={reason.id}>{reason.label}</option>)}</select></label><footer><button className="secondary-button" onClick={() => setLostTarget(null)}>Cancelar</button><button className="primary-button" onClick={() => { void movePipeline(lostTarget.id, 'LOST', lostReason); setLostTarget(null); }}>Confirmar</button></footer></section></div>}
     {imagePreviewUrl && <div className="image-dialog-backdrop" onClick={() => setImagePreviewUrl(null)}><section className="image-dialog" role="dialog" aria-modal="true" aria-label="Vista previa de imagen" onClick={(event) => event.stopPropagation()}><button type="button" className="image-dialog-close" onClick={() => setImagePreviewUrl(null)} aria-label="Cerrar imagen"><X size={20} /></button><img src={imagePreviewUrl} alt="Imagen del mensaje ampliada" /></section></div>}
 
     {(notice || error) && <div className={`toast ${error ? 'error' : ''}`} role="status"><span>{error || notice}</span><button onClick={() => { setError(''); setNotice(''); }} aria-label="Cerrar"><X size={15} /></button></div>}
-    <nav className="mobile-tabs"><button className={page === 'inbox' ? 'active' : ''} onClick={() => { setPage('inbox'); setMobileChatOpen(false); }}><Inbox size={17} />Bandeja</button><button className={page === 'contacts' ? 'active' : ''} onClick={() => { setPage('contacts'); setMobileChatOpen(false); setFilter('all'); }}><Users size={17} />Contactos</button><button className={page === 'orders' ? 'active' : ''} onClick={() => { setPage('orders'); setMobileChatOpen(false); }}><ClipboardList size={17} />Pedidos</button><button className={page === 'menu' ? 'active' : ''} onClick={() => { setPage('menu'); setMobileChatOpen(false); }}><Package size={17} />Productos</button><button className={page === 'agent' ? 'active' : ''} onClick={() => { setPage('agent'); setMobileChatOpen(false); }}><WandSparkles size={17} />Agente</button><button className={page === 'settings' ? 'active' : ''} onClick={() => { setPage('settings'); setMobileChatOpen(false); }}><Settings2 size={17} />Ajustes</button></nav>
+    <nav className="mobile-tabs"><button className={page === 'inbox' ? 'active' : ''} onClick={() => { setPage('inbox'); setMobileChatOpen(false); }}><Inbox size={17} />Bandeja</button><button className={page === 'contacts' ? 'active' : ''} onClick={() => { setPage('contacts'); setMobileChatOpen(false); setFilter('all'); }}><Users size={17} />Contactos</button><button className={page === 'orders' ? 'active' : ''} onClick={() => { setPage('orders'); setMobileChatOpen(false); }}><ClipboardList size={17} />Pedidos</button><button className={page === 'pipeline' ? 'active' : ''} onClick={() => { setPage('pipeline'); setMobileChatOpen(false); }}><Columns3 size={17} />Pipeline</button><button className={page === 'menu' ? 'active' : ''} onClick={() => { setPage('menu'); setMobileChatOpen(false); }}><Package size={17} />Productos</button><button className={page === 'agent' ? 'active' : ''} onClick={() => { setPage('agent'); setMobileChatOpen(false); }}><WandSparkles size={17} />Agente</button><button className={page === 'settings' ? 'active' : ''} onClick={() => { setPage('settings'); setMobileChatOpen(false); }}><Settings2 size={17} />Ajustes</button></nav>
   </main>;
 }

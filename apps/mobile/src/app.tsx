@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { PushNotifications } from '@capacitor/push-notifications';
-import { Bell, Bot, Check, CheckCheck, ChevronLeft, CircleHelp, ClipboardList, Headset, Menu, MoreHorizontal, Pencil, Search, Send, Settings2, ShieldCheck, Sparkles, UserRound, X } from 'lucide-react';
-import { api, type AgentState, type Conversation, type ConversationMessage, type CustomerOrder } from './lib/api';
+import { Bell, Bot, Check, CheckCheck, ChevronLeft, CircleHelp, ClipboardList, Columns3, Headset, Menu, MoreHorizontal, Pencil, Search, Send, Settings2, ShieldCheck, Sparkles, UserRound, X } from 'lucide-react';
+import { api, type AgentState, type Conversation, type ConversationActivity, type ConversationMessage, type CustomerOrder, type PipelineCard, type PipelineLostReason, type PipelineStage } from './lib/api';
 import { clearSession, readSession, writeSession } from './lib/session';
 import { Button } from './components/ui/button';
 
 type StaffUser = { id: string; email: string; role: 'ADMIN' };
-type WorkspaceView = 'inbox' | 'orders';
+type WorkspaceView = 'inbox' | 'orders' | 'pipeline';
+const stages: Array<{ id: PipelineStage; label: string }> = [{id:'NEW',label:'Nuevo'},{id:'IN_PROGRESS',label:'En conversación'},{id:'QUOTED',label:'Cotización enviada'},{id:'WAITING_CUSTOMER',label:'Esperando respuesta'},{id:'ORDER_DRAFT',label:'Pedido en borrador'},{id:'WON',label:'Ganado / registrado'},{id:'LOST',label:'Perdido'}];
+const lostReasons: Array<{id: PipelineLostReason;label:string}> = [{id:'NO_RESPONSE',label:'Dejó de responder'},{id:'PRICE',label:'Precio'},{id:'DATE_UNAVAILABLE',label:'Fecha no disponible'},{id:'BOUGHT_ELSEWHERE',label:'Compró en otro lugar'},{id:'NOT_INTERESTED',label:'Ya no le interesa'},{id:'OTHER',label:'Otro motivo'}];
 
 function orderDate(value: string) {
   return new Date(value).toLocaleString('es-GT', { dateStyle: 'medium', timeStyle: 'short' });
@@ -192,6 +194,11 @@ export function App() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
+  const [activities, setActivities] = useState<ConversationActivity[]>([]);
+  const [pipelineCards, setPipelineCards] = useState<PipelineCard[]>([]);
+  const [pipelineLoading, setPipelineLoading] = useState(false);
+  const [lostTarget, setLostTarget] = useState<PipelineCard | null>(null);
+  const [lostReason, setLostReason] = useState<PipelineLostReason>('NO_RESPONSE');
   const [messageCursor, setMessageCursor] = useState<string | null>(null);
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [agentState, setAgentState] = useState<AgentState | null>(null);
@@ -248,10 +255,22 @@ export function App() {
     finally { setLoadingOrders(false); }
   }, [orderView]);
 
+  const loadPipeline = useCallback(async () => {
+    setPipelineLoading(true);
+    try { setPipelineCards((await api.pipeline()).items); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo cargar el pipeline'); }
+    finally { setPipelineLoading(false); }
+  }, []);
+
+  async function movePipeline(id: string, stage: PipelineStage, reason: PipelineLostReason | null = null) {
+    try { await api.movePipeline(id, stage, reason); await Promise.all([loadPipeline(), loadConversations()]); if (selectedId === id) await loadDetail(id); setNotice(`Conversación movida a ${stages.find((item) => item.id === stage)?.label ?? stage}`); }
+    catch (error) { setError(error instanceof Error ? error.message : 'No se pudo mover la conversación'); }
+  }
+
   const loadDetail = useCallback(async (id: string, showSpinner = false) => {
     if (showSpinner) setLoadingMessages(true);
     try {
-      const [page, status] = await Promise.all([api.messages(id), api.agent(id).catch(() => null)]);
+      const [page, status, activityPage] = await Promise.all([api.messages(id), api.agent(id).catch(() => null), api.activities(id).catch(() => ({ items: [], nextCursor: null }))]);
       const latest = [...page.items].reverse();
       const history = messageHistoryRef.current;
       if (showSpinner) {
@@ -265,6 +284,7 @@ export function App() {
       });
       setMessageCursor(page.nextCursor);
       setAgentState(status);
+      setActivities(activityPage.items.slice().reverse());
       const latestIncoming = page.items.find((item) => item.origin === 'CUSTOMER');
       if (latestIncoming && lastReadWamid.current.get(id) !== latestIncoming.wamid) {
         void api.markRead(id, latestIncoming.wamid).then(() => {
@@ -335,7 +355,8 @@ export function App() {
 
   useEffect(() => {
     if (workspaceView === 'orders' && user) void loadOrders();
-  }, [workspaceView, orderView, user, loadOrders]);
+    if (workspaceView === 'pipeline' && user) void loadPipeline();
+  }, [workspaceView, orderView, user, loadOrders, loadPipeline]);
 
   useEffect(() => {
     if (!showAdmin || !user) return;
@@ -389,7 +410,7 @@ export function App() {
       history.scrollTop = history.scrollHeight;
       stickToBottomRef.current = false;
     }
-  }, [messages, selectedId]);
+  }, [messages, activities, selectedId]);
   useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(''), 2600);
@@ -411,6 +432,8 @@ export function App() {
       setError(reason instanceof Error ? reason.message : 'No se pudo enviar el mensaje');
     } finally { setSending(false); }
   }
+
+  function openPipelineCard(card: PipelineCard) { setConversations((current) => [card, ...current.filter((item) => item.id !== card.id)]); setWorkspaceView('inbox'); setSelectedId(card.id); setMessages([]); setActivities([]); setMessageCursor(null); stickToBottomRef.current = true; }
 
   async function toggleAgent() {
     if (!selectedId) return;
@@ -502,7 +525,7 @@ export function App() {
     try {
       await api.registerOrder(order.id);
       setNotice('Pedido movido a Registrados');
-      await loadOrders(orderView);
+      await Promise.all([loadOrders(orderView), loadPipeline()]);
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo actualizar el pedido'); }
     finally { setRegisteringOrderId(null); }
   }
@@ -521,14 +544,14 @@ export function App() {
   if (!ready) return <div className="boot-screen"><div className="brand-mark"><span>dt</span><i /></div><span>Preparando tu bandeja</span></div>;
   if (!user) return <Login onLogin={(nextUser) => setUser(nextUser)} />;
 
-  return <main className={`app-shell ${selectedId && workspaceView === 'inbox' ? 'chat-open' : ''} ${workspaceView === 'orders' ? 'orders-open' : ''}`}>
+  return <main className={`app-shell ${selectedId && workspaceView === 'inbox' ? 'chat-open' : ''} ${workspaceView === 'orders' ? 'orders-open' : ''} ${workspaceView === 'pipeline' ? 'pipeline-open' : ''}`}>
     <aside className="sidebar">
       <header className="sidebar-head">
         <div className="brand-lockup"><div className="brand-mark"><span>dt</span><i /></div><div><strong>dulce<span>·</span>CRM</strong><small>Customer Messaging</small></div></div>
         <Button variant="ghost" size="icon" aria-label="Administración" onClick={() => setShowAdmin((value) => !value)}><Settings2 size={19} /></Button>
       </header>
       <div className="inbox-title"><div className="inbox-title-main"><span className="support-icon"><Headset size={17} strokeWidth={1.8}/></span><div><span className="eyebrow">TU EQUIPO</span><h1>Bandeja</h1></div></div><div className="online-badge"><i /> En línea</div></div>
-      <div className="workspace-switch"><button className={workspaceView === 'inbox' ? 'active' : ''} onClick={() => setWorkspaceView('inbox')}><Menu size={15}/> Bandeja</button><button className={workspaceView === 'orders' ? 'active' : ''} onClick={() => { setSelectedId(null); setWorkspaceView('orders'); }}><ClipboardList size={15}/> Pedidos</button></div>
+      <div className="workspace-switch"><button className={workspaceView === 'inbox' ? 'active' : ''} onClick={() => setWorkspaceView('inbox')}><Menu size={15}/> Bandeja</button><button className={workspaceView === 'orders' ? 'active' : ''} onClick={() => { setSelectedId(null); setWorkspaceView('orders'); }}><ClipboardList size={15}/> Pedidos</button><button className={workspaceView === 'pipeline' ? 'active' : ''} onClick={() => { setSelectedId(null); setWorkspaceView('pipeline'); }}><Columns3 size={15}/> Pipeline</button></div>
       <div className="search-box"><Search size={17} /><input placeholder="Buscar conversaciones" value={search} onChange={(event) => setSearch(event.target.value)} /><kbd>⌘ K</kbd></div>
       <div className="filter-tabs" role="tablist" aria-label="Filtro de conversación">
         <button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>Todos <b>{conversations.length}</b></button>
@@ -550,16 +573,17 @@ export function App() {
     </aside>
 
     <section className="chat-panel">
-      {workspaceView === 'orders' ? <OrdersView view={orderView} orders={orders} loading={loadingOrders} registeringOrderId={registeringOrderId} onViewChange={(view) => setOrderView(view)} onRegister={(order) => void registerOrder(order)} /> : !selected ? <div className="welcome-panel"><div className="welcome-art"><div className="art-orbit orbit-one"/><div className="art-orbit orbit-two"/><div className="art-center"><span>dt</span><Sparkles size={22}/></div><div className="art-bubble bubble-one">Hola ✨</div><div className="art-bubble bubble-two"><CheckCheck size={15}/> Entregado</div></div><p className="eyebrow">ATENCIÓN CON CARIÑO</p><h2>Tus conversaciones,<br/><em>listas para continuar.</em></h2><p>Selecciona un chat de la bandeja y sigue la conversación desde aquí.</p><div className="welcome-stats"><div><strong>{conversations.length}</strong><span>conversaciones</span></div><i/><div><strong>{conversations.filter((item) => item.unread).length}</strong><span>por atender</span></div></div></div> : <>
+      {workspaceView === 'pipeline' ? <section className="pipeline-view"><header className="orders-header"><div><span className="eyebrow">SEGUIMIENTO COMERCIAL</span><h1>Pipeline</h1><p>Mueve las conversaciones por su etapa de atención.</p></div></header>{pipelineLoading ? <div className="orders-empty">Cargando pipeline…</div> : <div className="pipeline-mobile-columns">{stages.map((stage) => { const cards = pipelineCards.filter((item) => item.stage === stage.id); return <section className="pipeline-mobile-column" key={stage.id}><header><b>{stage.label}</b><span>{cards.length}</span></header>{cards.map((card) => <article className="pipeline-mobile-card" key={card.id}><button onClick={() => openPipelineCard(card)}><b>{card.displayName}</b><span>{card.peerPhone || card.peerUserId || 'WhatsApp'}</span><small>{messageText(card.latestMessage)}</small></button><select value={card.stage} aria-label={`Etapa de ${card.displayName}`} onChange={(event) => { const next = event.target.value as PipelineStage; if (next === 'LOST') setLostTarget(card); else void movePipeline(card.id, next); }}>{stages.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></article>)}{cards.length === 0 && <small>Sin oportunidades</small>}</section>; })}</div>}</section> : workspaceView === 'orders' ? <OrdersView view={orderView} orders={orders} loading={loadingOrders} registeringOrderId={registeringOrderId} onViewChange={(view) => setOrderView(view)} onRegister={(order) => void registerOrder(order)} /> : !selected ? <div className="welcome-panel"><div className="welcome-art"><div className="art-orbit orbit-one"/><div className="art-orbit orbit-two"/><div className="art-center"><span>dt</span><Sparkles size={22}/></div><div className="art-bubble bubble-one">Hola ✨</div><div className="art-bubble bubble-two"><CheckCheck size={15}/> Entregado</div></div><p className="eyebrow">ATENCIÓN CON CARIÑO</p><h2>Tus conversaciones,<br/><em>listas para continuar.</em></h2><p>Selecciona un chat de la bandeja y sigue la conversación desde aquí.</p><div className="welcome-stats"><div><strong>{conversations.length}</strong><span>conversaciones</span></div><i/><div><strong>{conversations.filter((item) => item.unread).length}</strong><span>por atender</span></div></div></div> : <>
         <header className="chat-header">
           <Button variant="ghost" size="icon" className="back-button" aria-label="Volver a la bandeja" onClick={() => setSelectedId(null)}><ChevronLeft size={22}/></Button>
           <div className="avatar avatar-chat">{initials(selected.displayName || selected.peerPhone || selected.peerUserId || 'C')}</div>
-          <div className="chat-person"><strong>{selected.displayName || selected.peerPhone || selected.peerUserId || 'Contacto'}</strong><span><i/> WhatsApp · conversación activa</span></div>
+          <div className="chat-person"><strong>{selected.displayName || selected.peerPhone || selected.peerUserId || 'Contacto'}</strong><span><i/> WhatsApp · conversación activa</span><small className="pipeline-stage-badge">{stages.find((stage) => stage.id === selected.pipelineStage)?.label ?? 'Nuevo'}</small></div>
           <div className="chat-header-actions"><button className={`agent-pill ${agentState?.status !== 'enabled' ? 'paused' : ''}`} onClick={() => { if (agentState?.status !== 'disabled') void toggleAgent(); }} title={agentState?.status === 'disabled' ? 'Desactivado permanentemente para este contacto' : agentState?.status === 'paused' ? 'Reactivar agente en este chat' : 'Pausar agente en este chat'}><Sparkles size={14}/>{agentState?.status === 'disabled' ? 'IA desactivada' : agentState?.status === 'paused' ? 'Equipo al mando' : 'Agente activo'}</button><div className="menu-wrap"><Button variant="ghost" size="icon" aria-label="Más controles" onClick={() => setMenuOpen((value) => !value)}><MoreHorizontal size={21}/></Button>{menuOpen && <div className="action-menu"><button onClick={openNameEditor}><Pencil size={16}/> Editar nombre</button><button onClick={() => void toggleContactAgent()}><Bot size={16}/>{agentState?.status === 'disabled' ? 'Habilitar IA para este contacto' : 'Desactivar IA permanentemente'}</button><button onClick={() => void resetContext()}><Sparkles size={16}/> Reiniciar contexto</button><button onClick={() => { setMenuOpen(false); setShowAdmin(true); }}><Settings2 size={16}/> Ver ajustes</button></div>}</div></div>
         </header>
         {agentState?.status !== 'enabled' && <div className="takeover-banner"><div className="takeover-icon"><UserRound size={15}/></div><span><strong>{agentState?.status === 'disabled' ? 'Agente desactivado para este contacto.' : 'El equipo tiene el control.'}</strong> {agentState?.status === 'disabled' ? 'El bloqueo se mantiene hasta que lo quites.' : 'El agente no responderá en este chat.'}</span>{agentState?.status === 'paused' && <button onClick={() => void toggleAgent()}>Reactivar agente</button>}</div>}
-        <div className="chat-background" ref={messageHistoryRef} onScroll={(event) => { if (event.currentTarget.scrollTop < 90) void loadOlderMessages(); }}><div className="date-chip">HOY</div>{loadingOlderMessages && <div className="loading-history">Cargando mensajes anteriores…</div>}{loadingMessages ? <div className="loading-history">Cargando mensajes…</div> : messages.length === 0 ? <div className="message-empty">Todavía no hay mensajes en esta conversación.</div> : messages.map((message) => {
-          const outgoing = message.origin !== 'CUSTOMER';
+        <div className="chat-background" ref={messageHistoryRef} onScroll={(event) => { if (event.currentTarget.scrollTop < 90) void loadOlderMessages(); }}><div className="date-chip">HOY</div>{loadingOlderMessages && <div className="loading-history">Cargando mensajes anteriores…</div>}{loadingMessages ? <div className="loading-history">Cargando mensajes…</div> : messages.length === 0 && activities.length === 0 ? <div className="message-empty">Todavía no hay mensajes en esta conversación.</div> : [...messages.map((message) => ({kind:'message' as const, at:message.sentAt ?? message.receivedAt, key:message.wamid, message})), ...activities.map((activity) => ({kind:'activity' as const, at:activity.createdAt, key:`activity-${activity.id}`, activity}))].sort((a,b) => Date.parse(a.at)-Date.parse(b.at)).map((entry) => {
+          if (entry.kind === 'activity') return <div key={entry.key} className="pipeline-activity-row"><span>{entry.activity.summary}</span><time>{formatTime(entry.activity.createdAt)}</time></div>;
+          const message = entry.message; const outgoing = message.origin !== 'CUSTOMER';
           return <div key={message.wamid} className={`message-line ${outgoing ? 'outgoing' : 'incoming'}`}><div className="message-bubble">{!outgoing && <span className="message-sender">{selected.displayName || selected.peerPhone || 'Cliente'}</span>}{message.type === 'image' || message.type === 'audio' ? <MediaAttachment conversationId={selected.id} message={message} onOpenImage={setImagePreviewUrl} /> : <p>{messageText(message)}</p>}<div className="message-meta"><time>{formatTime(message.sentAt ?? message.receivedAt)}</time>{outgoing && <CheckCheck size={14} className="message-check"/>}</div></div></div>;
         })}{agentState?.status === 'enabled' && agentState.isResponding && <div className="message-line incoming" role="status" aria-live="polite"><div className="agent-typing-indicator"><span>El agente está respondiendo</span><i><b/><b/><b/></i></div></div>}</div>
         <div className="composer-area"><div className="composer-hint"><span><ShieldCheck size={13}/> Respondes como equipo</span><span>Al enviar, el agente se pausará</span></div><form className="composer" onSubmit={(event) => void sendMessage(event)}><button type="button" className="compose-plus" aria-label="Adjuntar (próximamente)">+</button><input value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Escribe un mensaje…" aria-label="Mensaje"/><div className="compose-tools"><button type="button" aria-label="Ayuda"><CircleHelp size={17}/></button><Button size="icon" className="send-button" disabled={sending || !draft.trim()} aria-label="Enviar"><Send size={17}/></Button></div></form></div>
@@ -573,6 +597,7 @@ export function App() {
     {imagePreviewUrl && <div className="image-preview-backdrop" role="presentation" onClick={() => setImagePreviewUrl(null)}><section className="image-preview-dialog" role="dialog" aria-modal="true" aria-label="Imagen del mensaje ampliada" onClick={(event) => event.stopPropagation()}><button type="button" className="image-preview-close" onClick={() => setImagePreviewUrl(null)} aria-label="Cerrar imagen"><X size={20}/></button><img src={imagePreviewUrl} alt="Imagen del mensaje ampliada" /></section></div>}
 
     {(error || notice) && <div className={`toast ${error ? 'toast-error' : ''}`} role="status"><span>{error || notice}</span><button onClick={() => { setError(''); setNotice(''); }} aria-label="Cerrar"><X size={16}/></button></div>}
-    <nav className="mobile-nav"><button className={workspaceView === 'inbox' ? 'active' : ''} onClick={() => { setSelectedId(null); setWorkspaceView('inbox'); }}><Menu size={18}/>Bandeja</button><button className={workspaceView === 'orders' ? 'active' : ''} onClick={() => { setSelectedId(null); setWorkspaceView('orders'); }}><ClipboardList size={18}/>Pedidos</button><button onClick={() => setShowAdmin(true)}><Settings2 size={18}/>Ajustes</button><div className="mobile-user">{initials(user.email)}</div></nav>
+    {lostTarget && <div className="drawer-backdrop" onClick={() => setLostTarget(null)}><section className="pipeline-reason-dialog" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}><h2>Marcar como perdido</h2><p>Este motivo solo lo verá el equipo.</p><label>Motivo<select value={lostReason} onChange={(event) => setLostReason(event.target.value as PipelineLostReason)}>{lostReasons.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label><footer><Button variant="ghost" onClick={() => setLostTarget(null)}>Cancelar</Button><Button onClick={() => { void movePipeline(lostTarget.id, 'LOST', lostReason); setLostTarget(null); }}>Confirmar</Button></footer></section></div>}
+    <nav className="mobile-nav"><button className={workspaceView === 'inbox' ? 'active' : ''} onClick={() => { setSelectedId(null); setWorkspaceView('inbox'); }}><Menu size={18}/>Bandeja</button><button className={workspaceView === 'orders' ? 'active' : ''} onClick={() => { setSelectedId(null); setWorkspaceView('orders'); }}><ClipboardList size={18}/>Pedidos</button><button className={workspaceView === 'pipeline' ? 'active' : ''} onClick={() => { setSelectedId(null); setWorkspaceView('pipeline'); }}><Columns3 size={18}/>Pipeline</button><button onClick={() => setShowAdmin(true)}><Settings2 size={18}/>Ajustes</button><div className="mobile-user">{initials(user.email)}</div></nav>
   </main>;
 }

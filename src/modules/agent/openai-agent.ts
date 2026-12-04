@@ -16,6 +16,7 @@ import { defaultAgentMenu, type AgentMenuProduct } from './agent-menu.ts';
 import { buildAgentInstructions, type AgentPromptCapabilities } from './agent-prompt.ts';
 import { customToolFunction, createCustomToolExecutor } from './execute-custom-tool.ts';
 import { createAgentTraceBuffer, type AgentTraceBuffer } from './agent-trace.ts';
+import type { createConversationPipelineService, PipelineLostReason, PipelineStage } from '../conversations/conversation-pipeline.ts';
 
 const defaultModel = 'gpt-6-luna';
 const maxHistoryMessages = 12;
@@ -43,6 +44,7 @@ interface OpenAIAgentOptions {
   onThinking?: (message: IncomingMessage) => Promise<boolean | void>;
   createOrder?: ReturnType<typeof createCustomerOrder>;
   configuration?: AgentConfigurationStore;
+  movePipeline?: ReturnType<typeof createConversationPipelineService>['move'];
 }
 
 const catalogImageTool = {
@@ -140,6 +142,12 @@ function safeToolArguments(name: string, value: unknown): Record<string, unknown
   if (name === 'request_human_handoff') {
     return typeof args.reason === 'string' ? { reason: args.reason } : {};
   }
+  if (name === 'move_conversation_pipeline') {
+    return {
+      ...(typeof args.stage === 'string' ? { stage: args.stage } : {}),
+      ...(typeof args.lost_reason === 'string' ? { lostReason: args.lost_reason } : {}),
+    };
+  }
   if (name === 'create_customer_order') {
     const items = Array.isArray(args.items) ? args.items : [];
     return {
@@ -217,6 +225,23 @@ const humanHandoffTool = {
   },
 };
 
+export const moveConversationPipelineTool = {
+  type: 'function',
+  name: 'move_conversation_pipeline',
+  description: 'Mueve esta conversación entre etapas del pipeline comercial interno cuando haya un avance claro. No marques la oportunidad como ganada; eso lo confirma el equipo.',
+  strict: true,
+  parameters: {
+    type: 'object',
+    properties: {
+      stage: { type: 'string', enum: ['IN_PROGRESS', 'QUOTED', 'WAITING_CUSTOMER', 'ORDER_DRAFT', 'LOST'] },
+      lost_reason: { type: ['string', 'null'], enum: ['NO_RESPONSE', 'PRICE', 'DATE_UNAVAILABLE', 'BOUGHT_ELSEWHERE', 'NOT_INTERESTED', 'OTHER', null] },
+      note: { type: ['string', 'null'] },
+    },
+    required: ['stage', 'lost_reason', 'note'],
+    additionalProperties: false,
+  },
+};
+
 function textFromPayload(payload: JsonObject): string | undefined {
   const text = payload.text;
   if (typeof text === 'object' && text !== null && !Array.isArray(text)) {
@@ -265,11 +290,12 @@ export function createAgentTools(settings: AgentConfigurationData, capabilities:
   if (capabilities.sendMetaCatalogProduct) tools.push(metaCatalogProductTool(settings.menuItems));
   if (settings.tools.create_customer_order && capabilities.createOrder) tools.push(customerOrderTool(settings.menuItems));
   if (settings.tools.request_human_handoff) tools.push(humanHandoffTool);
+  if (capabilities.managePipeline) tools.push(moveConversationPipelineTool);
   tools.push(...settings.customTools.filter((tool) => tool.enabled).map(customToolFunction));
   return tools;
 }
 
-export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDetails, sendCatalogImage, sendProductImage, sendMetaCatalogProduct, sendCustomMessage, sendCustomImage, onThinking, createOrder, configuration }: OpenAIAgentOptions): Agent {
+export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDetails, sendCatalogImage, sendProductImage, sendMetaCatalogProduct, sendCustomMessage, sendCustomImage, onThinking, createOrder, configuration, movePipeline }: OpenAIAgentOptions): Agent {
   const executeCustomTool = createCustomToolExecutor(db, sendCustomMessage, sendCustomImage);
   return {
     async onIncomingMessage(message: IncomingMessage, signal: AbortSignal, job?: ClaimedAgentJob) {
@@ -341,6 +367,7 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDet
           sendProductImage: Boolean(sendProductImage && settings?.menuItems.some((product) => product.enabled && product.mediaUrls?.length)),
           sendMetaCatalogProduct: Boolean(sendMetaCatalogProduct && settings?.menuItems.some((product) => product.enabled && product.metaProductRetailerId)),
           createOrder: Boolean(toolSettings.create_customer_order && createOrder),
+          managePipeline: Boolean(movePipeline),
         };
         const instructions = buildAgentInstructions(settings, promptCapabilities, paymentDetails);
         trace.add({
@@ -372,13 +399,14 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDet
               store: false,
               instructions,
               input,
-              ...((toolSettings.send_catalog_image && sendCatalogImage) || (sendProductImage && settings?.menuItems.some((product) => product.enabled && product.mediaUrls?.length)) || (sendMetaCatalogProduct && settings?.menuItems.some((product) => product.enabled && product.metaProductRetailerId)) || (toolSettings.create_customer_order && createOrder) || toolSettings.request_human_handoff || settings?.customTools.some((tool) => tool.enabled) ? {
+              ...((toolSettings.send_catalog_image && sendCatalogImage) || (sendProductImage && settings?.menuItems.some((product) => product.enabled && product.mediaUrls?.length)) || (sendMetaCatalogProduct && settings?.menuItems.some((product) => product.enabled && product.metaProductRetailerId)) || (toolSettings.create_customer_order && createOrder) || toolSettings.request_human_handoff || movePipeline || settings?.customTools.some((tool) => tool.enabled) ? {
                 tools: [
                   ...(toolSettings.send_catalog_image && sendCatalogImage ? [catalogImageTool] : []),
                   ...(sendProductImage && settings?.menuItems.some((product) => product.enabled && product.mediaUrls?.length) ? [productImageTool(settings.menuItems)] : []),
                   ...(sendMetaCatalogProduct && settings?.menuItems.some((product) => product.enabled && product.metaProductRetailerId) ? [metaCatalogProductTool(settings.menuItems)] : []),
                   ...(toolSettings.create_customer_order && createOrder ? [customerOrderTool(settings?.menuItems ?? defaultAgentMenu)] : []),
                   ...(toolSettings.request_human_handoff ? [humanHandoffTool] : []),
+                ...(movePipeline ? [moveConversationPipelineTool] : []),
                   ...(settings?.customTools.filter((tool) => tool.enabled).map(customToolFunction) ?? []),
                 ],
                 tool_choice: toolSettings.send_catalog_image && sendCatalogImage && round === 0 && shouldSendCatalogImage(currentText)
@@ -518,6 +546,28 @@ export function createOpenAIAgent({ apiKey, db, model = defaultModel, paymentDet
               outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
               continue;
             }
+          if (call.name === 'move_conversation_pipeline' && movePipeline) {
+            if (typeof args !== 'object' || args === null || Array.isArray(args)) {
+              throw new Error('OpenAI returned invalid conversation pipeline arguments');
+            }
+            const value = args as { stage?: unknown; lost_reason?: unknown; note?: unknown };
+            const validStages: PipelineStage[] = ['IN_PROGRESS', 'QUOTED', 'WAITING_CUSTOMER', 'ORDER_DRAFT', 'LOST'];
+            const validReasons: PipelineLostReason[] = ['NO_RESPONSE', 'PRICE', 'DATE_UNAVAILABLE', 'BOUGHT_ELSEWHERE', 'NOT_INTERESTED', 'OTHER'];
+            if (!identity || typeof value.stage !== 'string' || !validStages.includes(value.stage as PipelineStage) ||
+                (value.lost_reason !== null && (typeof value.lost_reason !== 'string' || !validReasons.includes(value.lost_reason as PipelineLostReason))) ||
+                (value.note !== null && (typeof value.note !== 'string' || value.note.length > 500))) {
+              throw new Error('OpenAI returned invalid conversation pipeline details');
+            }
+            const result = await movePipeline(identity, {
+              actor: 'AGENT',
+              stage: value.stage as PipelineStage,
+              lostReason: value.lost_reason as PipelineLostReason | null,
+              note: value.note as string | null,
+            });
+            recordToolOutcome(trace, toolName, result);
+            outputs.push({ type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(result) });
+            continue;
+          }
             const customTool = settings?.customTools.find((tool) => tool.enabled && tool.name === call.name);
             if (customTool) {
               const result = await executeCustomTool(job, customTool, args, signal);

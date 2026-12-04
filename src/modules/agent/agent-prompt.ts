@@ -6,6 +6,7 @@ export interface AgentPromptCapabilities {
   sendProductImage: boolean;
   sendMetaCatalogProduct: boolean;
   createOrder: boolean;
+  managePipeline: boolean;
 }
 
 export function buildAgentInstructions(
@@ -49,6 +50,9 @@ export function buildAgentInstructions(
       'Llama create_customer_order solo después de la aceptación explícita del resumen. Usa requested_at como fecha/hora ISO con el offset -06:00 de Guatemala. La herramienta calcula y guarda el precio, crea la referencia y marca anticipo obligatorio cuando el total supera Q300. Si el anticipo es obligatorio, di que el pedido quedó pendiente de anticipo y que la fecha no está agendada todavía; no inventes el monto ni confirmes un pago.',
       'Cuando create_customer_order devuelva status="handoff", avisa brevemente que consultarás disponibilidad/preparación en el local y no prometas el pedido; el hilo se pausará. Cuando devuelva placed, informa que quedó registrado con la referencia. Cuando devuelva pending_payment, comunica que está pendiente del anticipo y aún no agendado. Si devuelve invalid, pide el dato faltante o transfiere al personal; no afirmes que se creó.',
     ] : ['No registres pedidos automáticamente. Puedes recopilar los datos y pedir ayuda al personal.']),
+    ...(capabilities.managePipeline ? [
+      'Actualiza el pipeline interno con move_conversation_pipeline solo cuando la conversación avance claramente: IN_PROGRESS cuando inicia una atención sustantiva, QUOTED después de dar una cotización concreta, WAITING_CUSTOMER cuando ya respondiste y falta la decisión del cliente, ORDER_DRAFT cuando se guardó un pedido aceptado, y LOST solo si el cliente rechaza o abandona explícitamente la compra, eligiendo un motivo. No muevas la etapa por preguntas casuales ni por cada mensaje. Nunca marques WON: solo el equipo puede hacerlo al registrar el pedido. Estos cambios son internos y no se envían al cliente.',
+    ] : []),
     ...(settings?.operationalRules.trim() ? [`Reglas operativas vigentes del negocio:\n${settings.operationalRules.trim()}`] : []),
     ...(settings?.customTools.some((tool) => tool.enabled) ? ['Puedes usar las herramientas personalizadas configuradas cuando la solicitud del cliente coincida con su descripción. Usa sus parámetros con datos confirmados por el cliente o por otras herramientas; nunca inventes los valores. Solo confirma una acción cuando la herramienta devuelva éxito.'] : []),
     ...(settings?.instructions.trim() ? [`Instrucciones adicionales configuradas por el administrador:\n${settings.instructions.trim()}`] : []),
