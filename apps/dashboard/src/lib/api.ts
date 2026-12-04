@@ -169,6 +169,9 @@ export const api = {
     return body as { url: string };
   },
   agentConfiguration: () => request<{ current: AgentConfiguration; history: AgentConfigurationRevision[] }>('/admin/agent/config'),
+  agentTestChat: (configuration: AgentConfigurationInput, messages: AdminAssistantMessage[]) => request<{ reply: string }>('/admin/agent/test-chat', {
+    method: 'POST', body: JSON.stringify({ configuration, messages }),
+  }),
   metaCatalogProducts: () => request<{ catalogId: string; products: MetaCatalogProduct[] }>('/admin/meta/catalog-products'),
   agentTestMode: () => request<AgentTestModeSettings>('/admin/agent/test-mode'),
   saveAgentTestMode: (settings: AgentTestModeSettings) => request<AgentTestModeSettings>('/admin/agent/test-mode', {

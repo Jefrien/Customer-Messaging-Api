@@ -22,6 +22,12 @@ const {
   CONVERSATIONS_API_TOKEN: conversationsToken,
   META_ACCESS_TOKEN: metaAccessToken,
   META_CATALOG_ID: metaCatalogId,
+  AGENT_PAYMENT_ACCOUNT_1_NAME: paymentAccount1Name,
+  AGENT_PAYMENT_ACCOUNT_1_NUMBER: paymentAccount1Number,
+  AGENT_PAYMENT_ACCOUNT_1_HOLDER: paymentAccount1Holder,
+  AGENT_PAYMENT_ACCOUNT_2_NAME: paymentAccount2Name,
+  AGENT_PAYMENT_ACCOUNT_2_NUMBER: paymentAccount2Number,
+  AGENT_PAYMENT_ACCOUNT_2_HOLDER: paymentAccount2Holder,
   WHATSAPP_MEDIA_DIR: whatsappMediaDirectory,
   REDIS_URL: redisUrl,
   AGENT_QUEUE_ENABLED: agentQueueEnabled,
@@ -84,6 +90,10 @@ const handleWebhookEvent = media
   ? createMediaCachingEventHandler(save, media, (context) => console.warn('WhatsApp media cache failed', context))
   : save;
 const agentControl = createConversationAgentControl(db);
+const paymentDetails = [
+  paymentAccount1Name && paymentAccount1Number && paymentAccount1Holder && `${paymentAccount1Name}: cuenta ${paymentAccount1Number}; titular: ${paymentAccount1Holder}.`,
+  paymentAccount2Name && paymentAccount2Number && paymentAccount2Holder && `${paymentAccount2Name}: cuenta ${paymentAccount2Number}; titular: ${paymentAccount2Holder}.`,
+].filter((detail): detail is string => Boolean(detail)).join('\n');
 const send = metaAccessToken
   ? createConversationSender(reader, createWhatsAppTextSender(metaAccessToken), save)
   : undefined;
@@ -94,7 +104,7 @@ const app = buildApp({
   handleEvent: handleWebhookEvent,
 }, true, { reader, contacts, media, token: conversationsToken, auth: staffAuth, send, markRead, agentControl },
 allowedOrigins.split(',').map((origin) => origin.trim()).filter(Boolean),
-{ db, auth: staffAuth, devices: pushDevices, agentConfiguration, productMediaDirectory, productMediaPublicBaseUrl, metaAccessToken, metaCatalogId });
+{ db, auth: staffAuth, devices: pushDevices, agentConfiguration, productMediaDirectory, productMediaPublicBaseUrl, metaAccessToken, metaCatalogId, paymentDetails });
 
 app.addHook('onClose', async () => { await db.$disconnect(); });
 

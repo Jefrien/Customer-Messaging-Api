@@ -20,6 +20,8 @@ function initials(value: string) {
   return value.trim().split(/[\s@]+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join('') || 'C';
 }
 
+function agentTestStorageKey(userId: string) { return `crm-agent-test:${userId}`; }
+
 function timeLabel(value: string | null) {
   if (!value) return '';
   const date = new Date(value);
@@ -290,6 +292,11 @@ export function App() {
   const [savingOpenAiKey, setSavingOpenAiKey] = useState(false);
   const [agentTestMode, setAgentTestMode] = useState({ enabled: false, phoneNumber: '' });
   const [savingAgentTestMode, setSavingAgentTestMode] = useState(false);
+  const [agentTestOpen, setAgentTestOpen] = useState(false);
+  const [agentTestMessages, setAgentTestMessages] = useState<AdminAssistantMessage[]>([]);
+  const [agentTestDraft, setAgentTestDraft] = useState('');
+  const [agentTestBusy, setAgentTestBusy] = useState(false);
+  const [agentTestError, setAgentTestError] = useState('');
   const [adminMessages, setAdminMessages] = useState<AdminAssistantMessage[]>([]);
   const [adminMessageDraft, setAdminMessageDraft] = useState('');
   const [adminAssistantBusy, setAdminAssistantBusy] = useState(false);
@@ -308,6 +315,8 @@ export function App() {
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const lastReadWamid = useRef(new Map<string, string>());
   const historyRef = useRef<HTMLDivElement>(null);
+  const agentTestMessagesRef = useRef<HTMLDivElement>(null);
+  const skipAgentTestPersist = useRef(false);
   const stickToBottomRef = useRef(true);
   const preserveScrollRef = useRef<{ height: number; top: number } | null>(null);
 
@@ -317,6 +326,37 @@ export function App() {
     window.addEventListener('keydown', closeOnEscape);
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [imagePreviewUrl]);
+
+  useEffect(() => {
+    if (agentTestOpen && agentTestMessagesRef.current) {
+      agentTestMessagesRef.current.scrollTop = agentTestMessagesRef.current.scrollHeight;
+    }
+  }, [agentTestMessages, agentTestBusy, agentTestOpen]);
+
+  useEffect(() => {
+    if (!user) return;
+    let restored: AdminAssistantMessage[] = [];
+    try {
+      const saved = window.sessionStorage.getItem(agentTestStorageKey(user.id));
+      const value: unknown = saved ? JSON.parse(saved) : [];
+      if (Array.isArray(value)) restored = value.filter((item): item is AdminAssistantMessage =>
+        typeof item === 'object' && item !== null &&
+        ((item as AdminAssistantMessage).role === 'user' || (item as AdminAssistantMessage).role === 'assistant') &&
+        typeof (item as AdminAssistantMessage).content === 'string' && (item as AdminAssistantMessage).content.length <= 3000,
+      ).slice(-20);
+    } catch { /* Ignore an invalid local test transcript. */ }
+    skipAgentTestPersist.current = true;
+    setAgentTestMessages(restored);
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!user) return;
+    if (skipAgentTestPersist.current) {
+      skipAgentTestPersist.current = false;
+      return;
+    }
+    window.sessionStorage.setItem(agentTestStorageKey(user.id), JSON.stringify(agentTestMessages));
+  }, [agentTestMessages, user?.id]);
 
   const selected = conversations.find((conversation) => conversation.id === selectedId) ?? null;
   const unreadCount = conversations.filter((conversation) => conversation.unread).length;
@@ -599,6 +639,28 @@ export function App() {
       setNotice(`Configuración publicada · versión ${result.current.version}`);
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo publicar la configuración'); }
     finally { setSavingConfiguration(false); }
+  }
+
+  async function sendAgentTestMessage(event: FormEvent) {
+    event.preventDefault();
+    if (!configurationDraft || agentTestBusy || !agentTestDraft.trim()) return;
+    const messages = [...agentTestMessages, { role: 'user' as const, content: agentTestDraft.trim() }].slice(-20);
+    setAgentTestMessages(messages);
+    setAgentTestDraft('');
+    setAgentTestError('');
+    setAgentTestBusy(true);
+    try {
+      const result = await api.agentTestChat({
+        model: configurationDraft.model.trim(), instructions: configurationDraft.instructions,
+        operationalRules: configurationDraft.operationalRules, knowledge: configurationDraft.knowledge,
+        menuImageUrl: configurationDraft.menuImageUrl, menuItems: configurationDraft.menuItems,
+        menuCategories: configurationDraft.menuCategories, tools: configurationDraft.tools,
+        customTools: configurationDraft.customTools,
+      }, messages);
+      setAgentTestMessages((current) => [...current, { role: 'assistant' as const, content: result.reply }].slice(-20));
+    } catch (reason) {
+      setAgentTestError(reason instanceof Error ? reason.message : 'No se pudo probar el agente.');
+    } finally { setAgentTestBusy(false); }
   }
 
   async function saveOpenAiKey(event: FormEvent) {
@@ -943,7 +1005,7 @@ export function App() {
       </div>}
     </section>}
 
-    {page === 'agent' && <section className="page-workspace agent-page"><header className="page-heading"><div><span className="eyebrow">CONFIGURACIÓN Y CONOCIMIENTO</span><h1>Agente</h1><p>Actualiza instrucciones y datos de referencia. Cada publicación queda en el historial.</p></div>{configuration && <div className="version-badge"><span>PUBLICADA</span><b>v{configuration.version}</b></div>}</header>{loadingConfiguration || !configurationDraft || !configuration ? <div className="page-loading">Cargando configuración…</div> : <div className="agent-settings-layout"><form className="agent-settings-form" onSubmit={(event) => void publishConfiguration(event)}><div className="settings-section"><div className="settings-section-title"><div className="settings-icon"><Sparkles size={17} /></div><div><h2>Comportamiento</h2><p>Personaliza el estilo y la forma de atender.</p></div></div><label className="field-label">Modelo de OpenAI<input maxLength={100} value={configurationDraft.model} onChange={(event) => setConfigurationDraft({ ...configurationDraft, model: event.target.value })} placeholder="gpt-6-luna" /><small>Usa un identificador disponible en tu proyecto de OpenAI.</small></label><label className="field-label">Instrucciones adicionales<textarea rows={7} maxLength={20_000} value={configurationDraft.instructions} onChange={(event) => setConfigurationDraft({ ...configurationDraft, instructions: event.target.value })} placeholder="Tono, preferencias y contexto adicional para el agente…" /><small>Las protecciones técnicas y validaciones de datos siguen activas automáticamente.</small></label><label className="field-label">Reglas operativas<textarea rows={10} maxLength={30_000} value={configurationDraft.operationalRules} onChange={(event) => setConfigurationDraft({ ...configurationDraft, operationalRules: event.target.value })} placeholder="Anticipación, urgencias, fotos, pedidos y cuándo transferir al personal…" /><small>Estas reglas comerciales llegan al agente y también las puede revisar y editar el asistente administrativo. {configurationDraft.operationalRules.length.toLocaleString('es-GT')} / 30,000 caracteres.</small></label></div>
+    {page === 'agent' && <section className="page-workspace agent-page"><header className="page-heading"><div><span className="eyebrow">CONFIGURACIÓN Y CONOCIMIENTO</span><h1>Agente</h1><p>Actualiza instrucciones y datos de referencia. Cada publicación queda en el historial.</p></div><div className="agent-heading-actions"><button type="button" className="secondary-button" disabled={!configurationDraft || !openAiKeyConfigured} onClick={() => { setAgentTestError(''); setAgentTestOpen(true); }}><MessageSquare size={15} />Probar agente</button>{configuration && <div className="version-badge"><span>PUBLICADA</span><b>v{configuration.version}</b></div>}</div></header>{loadingConfiguration || !configurationDraft || !configuration ? <div className="page-loading">Cargando configuración…</div> : <div className="agent-settings-layout"><form className="agent-settings-form" onSubmit={(event) => void publishConfiguration(event)}><div className="settings-section"><div className="settings-section-title"><div className="settings-icon"><Sparkles size={17} /></div><div><h2>Comportamiento</h2><p>Personaliza el estilo y la forma de atender.</p></div></div><label className="field-label">Modelo de OpenAI<input maxLength={100} value={configurationDraft.model} onChange={(event) => setConfigurationDraft({ ...configurationDraft, model: event.target.value })} placeholder="gpt-6-luna" /><small>Usa un identificador disponible en tu proyecto de OpenAI.</small></label><label className="field-label">Instrucciones adicionales<textarea rows={7} maxLength={20_000} value={configurationDraft.instructions} onChange={(event) => setConfigurationDraft({ ...configurationDraft, instructions: event.target.value })} placeholder="Tono, preferencias y contexto adicional para el agente…" /><small>Las protecciones técnicas y validaciones de datos siguen activas automáticamente.</small></label><label className="field-label">Reglas operativas<textarea rows={10} maxLength={30_000} value={configurationDraft.operationalRules} onChange={(event) => setConfigurationDraft({ ...configurationDraft, operationalRules: event.target.value })} placeholder="Anticipación, urgencias, fotos, pedidos y cuándo transferir al personal…" /><small>Estas reglas comerciales llegan al agente y también las puede revisar y editar el asistente administrativo. {configurationDraft.operationalRules.length.toLocaleString('es-GT')} / 30,000 caracteres.</small></label></div>
         <div className="settings-section"><div className="settings-section-title"><div className="settings-icon blue"><FileText size={17} /></div><div><h2>Conocimiento del negocio</h2><p>Esta información reemplaza el documento usado como referencia inicial.</p></div></div><label className="field-label">Documento de referencia<textarea className="knowledge-editor" rows={22} maxLength={60_000} value={configurationDraft.knowledge} onChange={(event) => setConfigurationDraft({ ...configurationDraft, knowledge: event.target.value })} /><small>{configurationDraft.knowledge.length.toLocaleString('es-GT')} / 60,000 caracteres</small></label></div>
         <div className="settings-section"><div className="settings-section-title"><div className="settings-icon gold"><WandSparkles size={17} /></div><div><h2>Herramientas</h2><p>Activa las acciones de negocio disponibles para el agente.</p></div></div><div className="tool-toggle"><span><b>Enviar imagen del menú</b><small>Envía la imagen de menú cuando el cliente la solicita.</small></span><button type="button" className={`switch ${configurationDraft.tools.send_catalog_image ? 'on' : ''}`} role="switch" aria-checked={configurationDraft.tools.send_catalog_image} onClick={() => setConfigurationDraft({ ...configurationDraft, tools: { ...configurationDraft.tools, send_catalog_image: !configurationDraft.tools.send_catalog_image } })}><i /></button></div><div className="tool-toggle"><span><b>Registrar pedidos</b><small>Guarda pedidos aceptados y calcula el total desde el catálogo.</small></span><button type="button" className={`switch ${configurationDraft.tools.create_customer_order ? 'on' : ''}`} role="switch" aria-checked={configurationDraft.tools.create_customer_order} onClick={() => setConfigurationDraft({ ...configurationDraft, tools: { ...configurationDraft.tools, create_customer_order: !configurationDraft.tools.create_customer_order } })}><i /></button></div><div className="tool-toggle"><span><b>Transferir al equipo</b><small>Herramienta esencial para casos que necesitan revisión humana.</small></span><button type="button" className="switch on locked" role="switch" aria-checked="true" disabled title="Siempre activa por seguridad"><i /></button></div></div>
         <section className="settings-section custom-tools-section"><div className="settings-section-title"><div className="settings-icon gold"><WandSparkles size={17} /></div><div><h2>Herramientas personalizadas</h2><p>Define qué puede hacer el agente y qué datos debe completar.</p></div><button type="button" className="primary-button" disabled={configurationDraft.customTools.length >= 25} onClick={createNewCustomTool}><Plus size={14} />Agregar herramienta</button></div><p className="custom-tools-security">Las acciones de WhatsApp se envían mediante Meta. Las solicitudes HTTP solo permiten dominios listados en <code>AGENT_HTTP_ALLOWED_HOSTS</code> del API y worker. Para credenciales usa referencias <code>{'{{secret:ENV_NAME}}'}</code>; nunca escribas una clave directamente.</p><div className="custom-tool-list">{configurationDraft.customTools.map((tool) => <button type="button" key={tool.id} className={`custom-tool-card ${tool.enabled ? '' : 'disabled'}`} onClick={() => setCustomToolEditor({ ...tool, parameters: tool.parameters.map((parameter) => ({ ...parameter, enumValues: [...parameter.enumValues] })), action: tool.action.type === 'http_request' ? { ...tool.action, headers: tool.action.headers.map((header) => ({ ...header })) } : { ...tool.action } })}><span className="custom-tool-card-icon"><WandSparkles size={15} /></span><span className="custom-tool-card-main"><b>{tool.name}</b><small>{tool.description}</small></span><span className="custom-tool-badge">{tool.action.type === 'http_request' ? `${tool.action.method} · HTTP` : tool.action.type === 'send_message' ? 'Meta · texto' : tool.action.type === 'send_image' ? 'Meta · imagen' : 'Meta · texto + imagen'}</span><span className={`custom-tool-status ${tool.enabled ? 'active' : ''}`}>{tool.enabled ? 'Activa' : 'Pausada'}</span></button>)}{configurationDraft.customTools.length === 0 && <div className="custom-tools-empty">Todavía no hay herramientas personalizadas. El asistente también puede preparar una propuesta desde el chat flotante.</div>}</div></section>
@@ -959,6 +1021,7 @@ export function App() {
       <form className="admin-chat-form" onSubmit={(event) => void sendAdminAssistantMessage(event)}><textarea rows={2} maxLength={3000} value={adminMessageDraft} onChange={(event) => setAdminMessageDraft(event.target.value)} placeholder={openAiKeyConfigured ? 'Describe el cambio que necesitas…' : 'Configura primero la API key en Ajustes'} disabled={!openAiKeyConfigured || adminAssistantBusy} /><button type="submit" className="primary-button" disabled={!openAiKeyConfigured || adminAssistantBusy || !adminMessageDraft.trim()} aria-label="Enviar solicitud"><Send size={16} /></button></form>
       <small className="admin-chat-footnote">Las propuestas solo se aplican cuando revisas y publicas los cambios.</small>
     </aside>}
+    {agentTestOpen && <div className="modal-backdrop agent-test-backdrop" onClick={() => setAgentTestOpen(false)}><section className="agent-test-dialog" role="dialog" aria-modal="true" aria-labelledby="agent-test-title" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">SIMULACIÓN PRIVADA</span><h2 id="agent-test-title">Probar agente</h2><p>Usa la configuración que tienes ahora, incluso los cambios sin publicar.</p></div><div className="agent-test-actions"><button type="button" className="secondary-button" disabled={agentTestBusy} onClick={() => { setAgentTestMessages([]); setAgentTestDraft(''); setAgentTestError(''); }}><Plus size={14} />Nuevo chat</button><button type="button" className="icon-button" onClick={() => setAgentTestOpen(false)} aria-label="Cerrar"><X size={18} /></button></div></header><div className="agent-test-safety"><ShieldCheck size={15} /><span><b>Sin efectos reales.</b> Imágenes, pedidos, handoffs y herramientas personalizadas solo se simulan.</span></div><div className="agent-test-messages" ref={agentTestMessagesRef} role="log" aria-live="polite">{agentTestMessages.length === 0 && <div className="admin-chat-empty"><MessageCircle size={22} /><b>Prueba una conversación</b><span>Escribe como si fueras un cliente. Esta sesión no aparece en WhatsApp ni se guarda en el CRM.</span></div>}{agentTestMessages.map((message, index) => <article className={`admin-chat-message ${message.role}`} key={`${message.role}-${index}`}><span>{message.role === 'user' ? 'Cliente' : 'Agente'}</span><div className="admin-chat-message-body">{message.role === 'assistant' ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown> : message.content}</div></article>)}{agentTestBusy && <div className="admin-chat-thinking"><i /><i /><i /> Generando respuesta…</div>}</div>{agentTestError && <div className="agent-test-error" role="alert">{agentTestError}</div>}<form className="agent-test-form" onSubmit={(event) => void sendAgentTestMessage(event)}><textarea rows={2} maxLength={3000} value={agentTestDraft} onChange={(event) => setAgentTestDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder="Escribe un mensaje de prueba…" disabled={agentTestBusy} /><button type="submit" className="primary-button" disabled={agentTestBusy || !agentTestDraft.trim()} aria-label="Enviar mensaje de prueba"><Send size={16} /></button></form></section></div>}
     {proposalReviewOpen && adminProposal && configuration && <div className="modal-backdrop proposal-review-backdrop" onClick={() => setProposalReviewOpen(false)}><section className="proposal-review-dialog" role="dialog" aria-modal="true" aria-labelledby="proposal-review-title" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">REVISIÓN DE CAMBIOS</span><h2 id="proposal-review-title">Propuesta del asistente</h2><p>Revisa lo que cambiará en la versión {configuration.version + 1} antes de publicarla.</p></div><button className="icon-button" onClick={() => setProposalReviewOpen(false)} aria-label="Cerrar"><X size={18} /></button></header><div className="proposal-change-list">{configurationProposalChanges(configuration, adminProposal).map((change, index) => <article className="proposal-change" key={`${change.label}-${index}`}><b>{change.label}</b><div><span>Actual</span><pre>{change.before}</pre></div><div><span>Propuesto</span><pre>{change.after}</pre></div></article>)}{configurationProposalChanges(configuration, adminProposal).length === 0 && <p>No hay cambios para publicar.</p>}</div><footer><button type="button" className="secondary-button" onClick={() => setProposalReviewOpen(false)}>Seguir editando</button><button type="button" className="secondary-button" onClick={() => { setAdminProposal(null); setProposalReviewOpen(false); }}>Descartar propuesta</button><button type="button" className="primary-button" disabled={savingConfiguration || configurationProposalChanges(configuration, adminProposal).length === 0} onClick={() => void applyAdminProposal()}>{savingConfiguration ? 'Publicando…' : 'Aprobar y publicar'}<Check size={15} /></button></footer></section></div>}
     {contactEdit && <div className="modal-backdrop" onClick={() => setContactEdit(null)}><section className="contact-modal" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">CONTACTO</span><h2>Editar nombre</h2></div><button className="icon-button" onClick={() => setContactEdit(null)} aria-label="Cerrar"><X size={18} /></button></header><p>El nombre personalizado será visible para todos los administradores.</p><form onSubmit={(event) => void saveContact(event)}><label className="field-label">Nombre visible<input autoFocus maxLength={160} value={contactName} onChange={(event) => setContactName(event.target.value)} placeholder={contactEdit.metaName || contactEdit.peerPhone || 'Nombre del contacto'} /></label><small>{contactEdit.metaName ? `Nombre de WhatsApp: ${contactEdit.metaName}` : 'No hay nombre de perfil de WhatsApp.'} Vacía el campo para volver al nombre o número original.</small><footer><button type="button" className="secondary-button" onClick={() => setContactEdit(null)}>Cancelar</button><button className="primary-button" disabled={savingContact}>{savingContact ? 'Guardando…' : 'Guardar nombre'}</button></footer></form></section></div>}
     {imagePreviewUrl && <div className="image-dialog-backdrop" onClick={() => setImagePreviewUrl(null)}><section className="image-dialog" role="dialog" aria-modal="true" aria-label="Vista previa de imagen" onClick={(event) => event.stopPropagation()}><button type="button" className="image-dialog-close" onClick={() => setImagePreviewUrl(null)} aria-label="Cerrar imagen"><X size={20} /></button><img src={imagePreviewUrl} alt="Imagen del mensaje ampliada" /></section></div>}
