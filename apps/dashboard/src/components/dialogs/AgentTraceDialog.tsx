@@ -1,18 +1,18 @@
-import { Activity, X } from "lucide-react";
-import type { AgentTraceEvent } from "../../lib/api";
+import { Activity, X } from 'lucide-react'
+import type { AgentTraceEvent } from '../../lib/api'
 
 interface AgentTraceDialogProps {
-  contactName: string;
-  conversationId: string;
-  events: AgentTraceEvent[];
-  cursor: string | null;
-  loading: boolean;
-  error: string;
-  errorsOnly: boolean;
-  onErrorsOnlyChange: (value: boolean) => void;
-  onRefresh: (id: string, initial?: boolean) => void;
-  onLoadOlder: () => void;
-  onClose: () => void;
+  contactName: string
+  conversationId: string
+  events: AgentTraceEvent[]
+  cursor: string | null
+  loading: boolean
+  error: string
+  errorsOnly: boolean
+  onErrorsOnlyChange: (value: boolean) => void
+  onRefresh: (id: string, initial?: boolean) => void
+  onLoadOlder: () => void
+  onClose: () => void
 }
 
 export function AgentTraceDialog(props: AgentTraceDialogProps) {
@@ -28,10 +28,10 @@ export function AgentTraceDialog(props: AgentTraceDialogProps) {
     onRefresh,
     onLoadOlder,
     onClose,
-  } = props;
+  } = props
   const visibleEvents = events.filter(
-    (item) => !errorsOnly || item.level === "ERROR" || item.level === "WARNING",
-  );
+    (item) => !errorsOnly || item.level === 'ERROR' || item.level === 'WARNING',
+  )
 
   return (
     <div className="agent-trace-backdrop" onClick={onClose}>
@@ -65,10 +65,10 @@ export function AgentTraceDialog(props: AgentTraceDialogProps) {
             {events.length} eventos recientes
           </span>
           <button
-            className={errorsOnly ? "active" : ""}
+            className={errorsOnly ? 'active' : ''}
             onClick={() => onErrorsOnlyChange(!errorsOnly)}
           >
-            {errorsOnly ? "Ver todos" : "Solo errores"}
+            {errorsOnly ? 'Ver todos' : 'Solo errores'}
           </button>
         </div>
         {error && <div className="agent-trace-error">{error}</div>}
@@ -79,7 +79,7 @@ export function AgentTraceDialog(props: AgentTraceDialogProps) {
               disabled={loading}
               onClick={onLoadOlder}
             >
-              {loading ? "Cargando…" : "Cargar actividad anterior"}
+              {loading ? 'Cargando…' : 'Cargar actividad anterior'}
             </button>
           )}
           {loading && events.length === 0 ? (
@@ -97,17 +97,17 @@ export function AgentTraceDialog(props: AgentTraceDialogProps) {
                   <div className="agent-trace-event-head">
                     <b>{item.summary}</b>
                     <time>
-                      {new Date(item.createdAt).toLocaleString("es-GT", {
-                        dateStyle: "short",
-                        timeStyle: "medium",
+                      {new Date(item.createdAt).toLocaleString('es-GT', {
+                        dateStyle: 'short',
+                        timeStyle: 'medium',
                       })}
                     </time>
                   </div>
                   <span className="agent-trace-meta">
                     {item.event}
-                    {item.jobId ? ` · mensaje ${item.jobId}` : ""}
+                    {item.jobId ? ` · mensaje ${item.jobId}` : ''}
                   </span>
-                  {item.details && (
+                  {item.details != null && (
                     <details>
                       <summary>Ver detalles</summary>
                       <pre>{JSON.stringify(item.details, null, 2)}</pre>
@@ -134,5 +134,5 @@ export function AgentTraceDialog(props: AgentTraceDialogProps) {
         </footer>
       </aside>
     </div>
-  );
+  )
 }

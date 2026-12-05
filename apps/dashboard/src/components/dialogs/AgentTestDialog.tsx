@@ -1,19 +1,19 @@
-import type { FormEvent, RefObject } from "react";
-import { MessageCircle, Plus, Send, ShieldCheck, X } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import type { AdminAssistantMessage } from "../../lib/api";
+import type { FormEvent, RefObject } from 'react'
+import { MessageCircle, Plus, Send, ShieldCheck, X } from 'lucide-react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import type { AdminAssistantMessage } from '../../lib/api'
 
 interface AgentTestDialogProps {
-  messages: AdminAssistantMessage[];
-  messagesRef: RefObject<HTMLDivElement | null>;
-  draft: string;
-  busy: boolean;
-  error: string;
-  onDraftChange: (value: string) => void;
-  onSend: (event: FormEvent) => void;
-  onNewChat: () => void;
-  onClose: () => void;
+  messages: AdminAssistantMessage[]
+  messagesRef: RefObject<HTMLDivElement | null>
+  draft: string
+  busy: boolean
+  error: string
+  onDraftChange: (value: string) => void
+  onSend: (event: FormEvent) => void
+  onNewChat: () => void
+  onClose: () => void
 }
 
 export function AgentTestDialog(props: AgentTestDialogProps) {
@@ -27,7 +27,7 @@ export function AgentTestDialog(props: AgentTestDialogProps) {
     onSend,
     onNewChat,
     onClose,
-  } = props;
+  } = props
   return (
     <div className="modal-backdrop agent-test-backdrop" onClick={onClose}>
       <section
@@ -94,9 +94,9 @@ export function AgentTestDialog(props: AgentTestDialogProps) {
               className={`admin-chat-message ${message.role}`}
               key={`${message.role}-${index}`}
             >
-              <span>{message.role === "user" ? "Cliente" : "Agente"}</span>
+              <span>{message.role === 'user' ? 'Cliente' : 'Agente'}</span>
               <div className="admin-chat-message-body">
-                {message.role === "assistant" ? (
+                {message.role === 'assistant' ? (
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>
                     {message.content}
                   </ReactMarkdown>
@@ -126,9 +126,9 @@ export function AgentTestDialog(props: AgentTestDialogProps) {
             value={draft}
             onChange={(event) => onDraftChange(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
-                event.preventDefault();
-                event.currentTarget.form?.requestSubmit();
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault()
+                event.currentTarget.form?.requestSubmit()
               }
             }}
             placeholder="Escribe un mensaje de prueba…"
@@ -145,5 +145,5 @@ export function AgentTestDialog(props: AgentTestDialogProps) {
         </form>
       </section>
     </div>
-  );
+  )
 }

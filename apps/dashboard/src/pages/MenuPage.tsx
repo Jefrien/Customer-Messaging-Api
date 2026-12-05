@@ -1,4 +1,4 @@
-import type { Dispatch, FormEvent, SetStateAction } from "react";
+import type { Dispatch, FormEvent, SetStateAction } from 'react'
 import {
   BookOpen,
   Check,
@@ -7,32 +7,32 @@ import {
   Pencil,
   Plus,
   ShieldCheck,
-} from "lucide-react";
-import type { AgentConfiguration, AgentMenuProduct } from "../lib/api";
-import { EmptyState } from "../components/EmptyState";
-import { MenuProductDrawer } from "../components/MenuProductDrawer";
+} from 'lucide-react'
+import type { AgentConfiguration, AgentMenuProduct } from '../lib/api'
+import { EmptyState } from '../components/EmptyState'
+import { MenuProductDrawer } from '../components/MenuProductDrawer'
 
 interface MenuPageProps {
-  configuration: AgentConfiguration | null;
-  configurationDraft: AgentConfiguration | null;
-  setConfigurationDraft: Dispatch<SetStateAction<AgentConfiguration | null>>;
-  loading: boolean;
-  saving: boolean;
-  dirty: boolean;
-  categoryFilter: string;
-  onCategoryFilterChange: (category: string) => void;
-  newCategoryName: string;
-  onNewCategoryNameChange: (name: string) => void;
-  productEditor: AgentMenuProduct | null;
-  onProductEditorChange: (product: AgentMenuProduct | null) => void;
-  onAddCategory: (event: FormEvent) => void;
-  onRenameCategory: (currentName: string, nextName: string) => boolean;
-  onDeleteCategory: (category: string) => void;
-  onCreateProduct: () => void;
-  onSaveProduct: (product: AgentMenuProduct, originalCode: string) => void;
-  onDeleteProduct: (code: string) => void;
-  onPublish: () => void;
-  onUpload: (file: File) => Promise<string>;
+  configuration: AgentConfiguration | null
+  configurationDraft: AgentConfiguration | null
+  setConfigurationDraft: Dispatch<SetStateAction<AgentConfiguration | null>>
+  loading: boolean
+  saving: boolean
+  dirty: boolean
+  categoryFilter: string
+  onCategoryFilterChange: (category: string) => void
+  newCategoryName: string
+  onNewCategoryNameChange: (name: string) => void
+  productEditor: AgentMenuProduct | null
+  onProductEditorChange: (product: AgentMenuProduct | null) => void
+  onAddCategory: (event: FormEvent) => void
+  onRenameCategory: (currentName: string, nextName: string) => boolean
+  onDeleteCategory: (category: string) => void
+  onCreateProduct: () => void
+  onSaveProduct: (product: AgentMenuProduct, originalCode: string) => void
+  onDeleteProduct: (code: string) => void
+  onPublish: () => void
+  onUpload: (file: File) => Promise<string>
 }
 
 export function MenuPage(props: MenuPageProps) {
@@ -57,7 +57,7 @@ export function MenuPage(props: MenuPageProps) {
     onDeleteProduct,
     onPublish,
     onUpload,
-  } = props;
+  } = props
   return (
     <section className="page-workspace menu-page">
       <header className="page-heading">
@@ -69,14 +69,14 @@ export function MenuPage(props: MenuPageProps) {
             pedidos.
           </p>
         </div>
-        {configuration && (
+        {configuration != null && (
           <div className="version-badge">
             <span>PUBLICADO</span>
             <b>v{configuration.version}</b>
           </div>
         )}
       </header>
-      {loading || !configurationDraft || !configuration ? (
+      {loading || configurationDraft == null || configuration == null ? (
         <div className="page-loading">Cargando productos…</div>
       ) : (
         <div className="menu-layout">
@@ -97,7 +97,7 @@ export function MenuPage(props: MenuPageProps) {
                 URL HTTPS
                 <input
                   type="url"
-                  value={configurationDraft.menuImageUrl ?? ""}
+                  value={configurationDraft.menuImageUrl ?? ''}
                   onChange={(event) =>
                     setConfigurationDraft({
                       ...configurationDraft,
@@ -153,7 +153,7 @@ export function MenuPage(props: MenuPageProps) {
                 {configurationDraft.menuCategories.map((category) => {
                   const count = configurationDraft.menuItems.filter(
                     (product) => product.category === category,
-                  ).length;
+                  ).length
                   return (
                     <div className="category-row" key={category}>
                       <input
@@ -161,9 +161,10 @@ export function MenuPage(props: MenuPageProps) {
                         defaultValue={category}
                         maxLength={80}
                         onBlur={(event) => {
-                          const input = event.currentTarget;
-                          if (!onRenameCategory(category, input.value))
-                            input.value = category;
+                          const input = event.currentTarget
+                          if (!onRenameCategory(category, input.value)) {
+                            input.value = category
+                          }
                         }}
                       />
                       <span>{count} productos</span>
@@ -176,15 +177,15 @@ export function MenuPage(props: MenuPageProps) {
                         }
                         title={
                           count > 0
-                            ? "Mueve primero los productos a otra categoría"
-                            : "Eliminar categoría"
+                            ? 'Mueve primero los productos a otra categoría'
+                            : 'Eliminar categoría'
                         }
                         onClick={() => onDeleteCategory(category)}
                       >
                         Eliminar
                       </button>
                     </div>
-                  );
+                  )
                 })}
               </div>
             </section>
@@ -232,13 +233,13 @@ export function MenuPage(props: MenuPageProps) {
                 {configurationDraft.menuItems
                   .filter(
                     (product) =>
-                      categoryFilter === "all" ||
+                      categoryFilter === 'all' ||
                       product.category === categoryFilter,
                   )
                   .map((product) => (
                     <button
                       type="button"
-                      className={`product-card ${product.enabled ? "" : "disabled"}`}
+                      className={`product-card ${product.enabled ? '' : 'disabled'}`}
                       key={product.code}
                       onClick={() => onProductEditorChange({ ...product })}
                     >
@@ -248,15 +249,15 @@ export function MenuPage(props: MenuPageProps) {
                       <strong>{product.name}</strong>
                       <b>Q{product.price}</b>
                       <span className="product-card-meta">
-                        {product.kind === "cake"
-                          ? "Pastel"
-                          : product.kind === "instant"
-                            ? "Preparación inmediata"
-                            : "Producto"}{" "}
-                        · {product.enabled ? "Disponible" : "Desactivado"} ·{" "}
+                        {product.kind === 'cake'
+                          ? 'Pastel'
+                          : product.kind === 'instant'
+                            ? 'Preparación inmediata'
+                            : 'Producto'}{' '}
+                        · {product.enabled ? 'Disponible' : 'Desactivado'} ·{' '}
                         {product.metaProductRetailerId
-                          ? "Vinculado a Meta"
-                          : "Sin vínculo Meta"}
+                          ? 'Vinculado a Meta'
+                          : 'Sin vínculo Meta'}
                       </span>
                       <span className="product-card-edit">
                         <Pencil size={13} /> Editar
@@ -283,16 +284,16 @@ export function MenuPage(props: MenuPageProps) {
                 disabled={saving || !dirty}
                 onClick={() => void onPublish()}
               >
-                {saving ? "Publicando…" : "Guardar y publicar"}
+                {saving ? 'Publicando…' : 'Guardar y publicar'}
                 <Check size={16} />
               </button>
             </div>
           </div>
         </div>
       )}
-      {productEditor && configurationDraft && (
+      {productEditor != null && configurationDraft != null && (
         <MenuProductDrawer
-          key={productEditor.code || "new-product"}
+          key={productEditor.code || 'new-product'}
           product={productEditor}
           categories={configurationDraft.menuCategories}
           onSave={onSaveProduct}
@@ -302,5 +303,5 @@ export function MenuPage(props: MenuPageProps) {
         />
       )}
     </section>
-  );
+  )
 }

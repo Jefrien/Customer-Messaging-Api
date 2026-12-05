@@ -1,26 +1,26 @@
-import type { FormEvent } from "react";
-import { Bot, Check, ShieldCheck } from "lucide-react";
-import type { AgentConfiguration } from "../lib/api";
+import type { FormEvent } from 'react'
+import { Bot, Check, ShieldCheck } from 'lucide-react'
+import type { AgentConfiguration } from '../lib/api'
 
 interface AgentTestMode {
-  enabled: boolean;
-  phoneNumber: string;
+  enabled: boolean
+  phoneNumber: string
 }
 
 interface SettingsPageProps {
-  configuration: AgentConfiguration | null;
-  loading: boolean;
-  testMode: AgentTestMode;
-  savingTestMode: boolean;
-  onTestModeChange: (mode: AgentTestMode) => void;
-  onSaveTestMode: (event: FormEvent<HTMLFormElement>) => void;
-  openAiKey: string;
-  openAiKeyConfigured: boolean;
-  openAiKeySavedInDashboard: boolean;
-  savingOpenAiKey: boolean;
-  onOpenAiKeyChange: (key: string) => void;
-  onSaveOpenAiKey: (event: FormEvent<HTMLFormElement>) => void;
-  onClearOpenAiKey: () => void;
+  configuration: AgentConfiguration | null
+  loading: boolean
+  testMode: AgentTestMode
+  savingTestMode: boolean
+  onTestModeChange: (mode: AgentTestMode) => void
+  onSaveTestMode: (event: FormEvent<HTMLFormElement>) => void
+  openAiKey: string
+  openAiKeyConfigured: boolean
+  openAiKeySavedInDashboard: boolean
+  savingOpenAiKey: boolean
+  onOpenAiKeyChange: (key: string) => void
+  onSaveOpenAiKey: (event: FormEvent<HTMLFormElement>) => void
+  onClearOpenAiKey: () => void
 }
 
 export function SettingsPage(props: SettingsPageProps) {
@@ -38,7 +38,7 @@ export function SettingsPage(props: SettingsPageProps) {
     onOpenAiKeyChange,
     onSaveOpenAiKey,
     onClearOpenAiKey,
-  } = props;
+  } = props
 
   return (
     <section className="page-workspace admin-settings-page">
@@ -51,14 +51,14 @@ export function SettingsPage(props: SettingsPageProps) {
             disponible desde cualquier sección.
           </p>
         </div>
-        {configuration && (
+        {configuration != null && (
           <div className="version-badge">
             <span>CONFIGURACIÓN</span>
             <b>v{configuration.version}</b>
           </div>
         )}
       </header>
-      {loading || !configuration ? (
+      {loading || configuration == null ? (
         <div className="page-loading">Cargando ajustes…</div>
       ) : (
         <div className="admin-settings-layout">
@@ -75,10 +75,10 @@ export function SettingsPage(props: SettingsPageProps) {
                 </p>
               </div>
               <span
-                className={`key-status ${testMode.enabled ? "configured" : ""}`}
+                className={`key-status ${testMode.enabled ? 'configured' : ''}`}
               >
                 <i />
-                {testMode.enabled ? "Activo" : "Inactivo"}
+                {testMode.enabled ? 'Activo' : 'Inactivo'}
               </span>
             </div>
             <form className="openai-key-form" onSubmit={onSaveTestMode}>
@@ -112,7 +112,7 @@ export function SettingsPage(props: SettingsPageProps) {
                 </span>
                 <button
                   type="button"
-                  className={`switch ${testMode.enabled ? "on" : ""}`}
+                  className={`switch ${testMode.enabled ? 'on' : ''}`}
                   role="switch"
                   aria-checked={testMode.enabled}
                   onClick={() =>
@@ -126,7 +126,7 @@ export function SettingsPage(props: SettingsPageProps) {
                 </button>
               </div>
               <button className="primary-button" disabled={savingTestMode}>
-                {savingTestMode ? "Guardando…" : "Guardar modo de prueba"}
+                {savingTestMode ? 'Guardando…' : 'Guardar modo de prueba'}
                 <Check size={15} />
               </button>
             </form>
@@ -143,17 +143,17 @@ export function SettingsPage(props: SettingsPageProps) {
                 </p>
               </div>
               <span
-                className={`key-status ${openAiKeyConfigured ? "configured" : ""}`}
+                className={`key-status ${openAiKeyConfigured ? 'configured' : ''}`}
               >
                 <i />
-                {openAiKeyConfigured ? "Configurada" : "Falta configurar"}
+                {openAiKeyConfigured ? 'Configurada' : 'Falta configurar'}
               </span>
             </div>
             <form className="openai-key-form" onSubmit={onSaveOpenAiKey}>
               <label className="field-label">
                 {openAiKeySavedInDashboard
-                  ? "Pega una nueva clave para reemplazarla"
-                  : "API key"}
+                  ? 'Pega una nueva clave para reemplazarla'
+                  : 'API key'}
                 <input
                   type="password"
                   autoComplete="new-password"
@@ -161,8 +161,8 @@ export function SettingsPage(props: SettingsPageProps) {
                   onChange={(event) => onOpenAiKeyChange(event.target.value)}
                   placeholder={
                     openAiKeySavedInDashboard
-                      ? "Clave guardada · no visible"
-                      : "sk-…"
+                      ? 'Clave guardada · no visible'
+                      : 'sk-…'
                   }
                 />
               </label>
@@ -171,10 +171,10 @@ export function SettingsPage(props: SettingsPageProps) {
                 disabled={savingOpenAiKey || !openAiKey.trim()}
               >
                 {savingOpenAiKey
-                  ? "Guardando…"
+                  ? 'Guardando…'
                   : openAiKeySavedInDashboard
-                    ? "Reemplazar clave"
-                    : "Guardar clave"}
+                    ? 'Reemplazar clave'
+                    : 'Guardar clave'}
                 <Check size={15} />
               </button>
               {openAiKeySavedInDashboard && (
@@ -198,5 +198,5 @@ export function SettingsPage(props: SettingsPageProps) {
         </div>
       )}
     </section>
-  );
+  )
 }

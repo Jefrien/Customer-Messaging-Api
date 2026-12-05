@@ -1,14 +1,14 @@
-import type { FormEvent } from "react";
-import { X } from "lucide-react";
-import type { Conversation } from "../../lib/api";
+import type { FormEvent } from 'react'
+import { X } from 'lucide-react'
+import type { Conversation } from '../../lib/api'
 
 interface ContactEditDialogProps {
-  conversation: Conversation;
-  name: string;
-  saving: boolean;
-  onNameChange: (name: string) => void;
-  onSave: (event: FormEvent) => void;
-  onClose: () => void;
+  conversation: Conversation
+  name: string
+  saving: boolean
+  onNameChange: (name: string) => void
+  onSave: (event: FormEvent) => void
+  onClose: () => void
 }
 
 export function ContactEditDialog({
@@ -50,14 +50,14 @@ export function ContactEditDialog({
               placeholder={
                 conversation.metaName ||
                 conversation.peerPhone ||
-                "Nombre del contacto"
+                'Nombre del contacto'
               }
             />
           </label>
           <small>
             {conversation.metaName
               ? `Nombre de WhatsApp: ${conversation.metaName}`
-              : "No hay nombre de perfil de WhatsApp."}{" "}
+              : 'No hay nombre de perfil de WhatsApp.'}{' '}
             Vacía el campo para volver al nombre o número original.
           </small>
           <footer>
@@ -69,11 +69,11 @@ export function ContactEditDialog({
               Cancelar
             </button>
             <button className="primary-button" disabled={saving}>
-              {saving ? "Guardando…" : "Guardar nombre"}
+              {saving ? 'Guardando…' : 'Guardar nombre'}
             </button>
           </footer>
         </form>
       </section>
     </div>
-  );
+  )
 }

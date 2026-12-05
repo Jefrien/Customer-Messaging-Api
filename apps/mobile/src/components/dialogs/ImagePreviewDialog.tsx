@@ -1,8 +1,8 @@
-import { X } from "lucide-react";
+import { X } from 'lucide-react'
 
 interface ImagePreviewDialogProps {
-  imageUrl: string;
-  onClose: () => void;
+  imageUrl: string
+  onClose: () => void
 }
 
 export function ImagePreviewDialog({
@@ -33,5 +33,5 @@ export function ImagePreviewDialog({
         <img src={imageUrl} alt="Imagen del mensaje ampliada" />
       </section>
     </div>
-  );
+  )
 }

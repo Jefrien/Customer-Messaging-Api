@@ -1,4 +1,4 @@
-import type { FormEvent, RefObject } from "react";
+import type { FormEvent, RefObject } from 'react'
 import {
   Activity,
   ArrowLeft,
@@ -16,50 +16,50 @@ import {
   Sparkles,
   UserRound,
   Users,
-} from "lucide-react";
+} from 'lucide-react'
 import type {
   AgentState,
   Conversation,
   ConversationActivity,
   ConversationMessage,
-} from "../lib/api";
-import { initials, messageText, timeLabel } from "../lib/presentation";
-import { pipelineStages } from "../lib/pipeline-metadata";
-import { ConversationMedia } from "./ConversationMedia";
-import { EmptyState } from "./EmptyState";
-import { InternalActivity } from "./InternalActivity";
+} from '../lib/api'
+import { initials, messageText, timeLabel } from '../lib/presentation'
+import { pipelineStages } from '../lib/pipeline-metadata'
+import { ConversationMedia } from './ConversationMedia'
+import { EmptyState } from './EmptyState'
+import { InternalActivity } from './InternalActivity'
 
-type InboxFilter = "all" | "unread" | "agent" | "team";
+type InboxFilter = 'all' | 'unread' | 'agent' | 'team'
 
 interface InboxPageProps {
-  conversations: Conversation[];
-  filteredConversations: Conversation[];
-  selected: Conversation | null;
-  selectedId: string | null;
-  unreadCount: number;
-  search: string;
-  filter: InboxFilter;
-  messages: ConversationMessage[];
-  activities: ConversationActivity[];
-  agentState: AgentState | null;
-  historyRef: RefObject<HTMLDivElement | null>;
-  loadingMessages: boolean;
-  loadingOlderMessages: boolean;
-  draft: string;
-  sending: boolean;
-  onSearch: (value: string) => void;
-  onFilter: (value: InboxFilter) => void;
-  onRefresh: () => void;
-  onOpenConversation: (conversation: Conversation) => void;
-  onBack: () => void;
-  onOpenAgentTrace: () => void;
-  onLoadOlderMessages: () => void;
-  onSendMessage: (event: FormEvent) => void;
-  onDraftChange: (value: string) => void;
-  onImagePreview: (url: string) => void;
-  onToggleAgent: () => void;
-  onResetContext: () => void;
-  onEditContact: (conversation: Conversation) => void;
+  conversations: Conversation[]
+  filteredConversations: Conversation[]
+  selected: Conversation | null
+  selectedId: string | null
+  unreadCount: number
+  search: string
+  filter: InboxFilter
+  messages: ConversationMessage[]
+  activities: ConversationActivity[]
+  agentState: AgentState | null
+  historyRef: RefObject<HTMLDivElement | null>
+  loadingMessages: boolean
+  loadingOlderMessages: boolean
+  draft: string
+  sending: boolean
+  onSearch: (value: string) => void
+  onFilter: (value: InboxFilter) => void
+  onRefresh: () => void
+  onOpenConversation: (conversation: Conversation) => void
+  onBack: () => void
+  onOpenAgentTrace: () => void
+  onLoadOlderMessages: () => void
+  onSendMessage: (event: FormEvent) => void
+  onDraftChange: (value: string) => void
+  onImagePreview: (url: string) => void
+  onToggleAgent: () => void
+  onResetContext: () => void
+  onEditContact: (conversation: Conversation) => void
 }
 
 export function InboxPage(props: InboxPageProps) {
@@ -92,7 +92,7 @@ export function InboxPage(props: InboxPageProps) {
     onToggleAgent,
     onResetContext,
     onEditContact,
-  } = props;
+  } = props
 
   return (
     <>
@@ -122,19 +122,19 @@ export function InboxPage(props: InboxPageProps) {
         <div className="conversation-filters">
           {(
             [
-              ["all", "Todos"],
-              ["unread", "Nuevos"],
-              ["agent", "Agente"],
-              ["team", "Equipo"],
+              ['all', 'Todos'],
+              ['unread', 'Nuevos'],
+              ['agent', 'Agente'],
+              ['team', 'Equipo'],
             ] as const
           ).map(([key, label]) => (
             <button
               key={key}
-              className={filter === key ? "selected" : ""}
+              className={filter === key ? 'selected' : ''}
               onClick={() => onFilter(key)}
             >
               {label}
-              {key === "unread" && unreadCount > 0 ? (
+              {key === 'unread' && unreadCount > 0 ? (
                 <b>{unreadCount}</b>
               ) : null}
             </button>
@@ -148,18 +148,18 @@ export function InboxPage(props: InboxPageProps) {
           {filteredConversations.length === 0 ? (
             <EmptyState
               icon={MessageCircle}
-              title={search ? "Sin resultados" : "Todo está al día"}
+              title={search ? 'Sin resultados' : 'Todo está al día'}
               detail={
                 search
-                  ? "Prueba buscar por otro nombre o teléfono."
-                  : "Las conversaciones nuevas aparecerán aquí."
+                  ? 'Prueba buscar por otro nombre o teléfono.'
+                  : 'Las conversaciones nuevas aparecerán aquí.'
               }
             />
           ) : (
             filteredConversations.map((conversation, index) => (
               <button
                 key={conversation.id}
-                className={`conversation-card ${selectedId === conversation.id ? "current" : ""}`}
+                className={`conversation-card ${selectedId === conversation.id ? 'current' : ''}`}
                 onClick={() => onOpenConversation(conversation)}
               >
                 <div className={`person-avatar tone-${index % 5}`}>
@@ -183,16 +183,16 @@ export function InboxPage(props: InboxPageProps) {
                   <div className="conversation-card-meta">
                     <span
                       className={
-                        conversation.agentStatus?.status !== "enabled"
-                          ? "team-tag"
-                          : "agent-tag"
+                        conversation.agentStatus?.status !== 'enabled'
+                          ? 'team-tag'
+                          : 'agent-tag'
                       }
                     >
-                      {conversation.agentStatus?.status === "disabled"
-                        ? "IA DESACTIVADA"
-                        : conversation.agentStatus?.status === "paused"
-                          ? "EQUIPO"
-                          : "AGENTE"}
+                      {conversation.agentStatus?.status === 'disabled'
+                        ? 'IA DESACTIVADA'
+                        : conversation.agentStatus?.status === 'paused'
+                          ? 'EQUIPO'
+                          : 'AGENTE'}
                     </span>
                     <span>
                       {conversation.peerPhone || conversation.peerUserId}
@@ -206,7 +206,7 @@ export function InboxPage(props: InboxPageProps) {
       </section>
 
       <section className="chat-workspace">
-        {!selected ? (
+        {selected == null ? (
           <div className="chat-welcome">
             <div className="welcome-symbol">
               <MessageCircle size={32} />
@@ -253,13 +253,13 @@ export function InboxPage(props: InboxPageProps) {
                 <strong>{selected.displayName}</strong>
                 <span>
                   <Phone size={12} />
-                  {selected.peerPhone || selected.peerUserId || "WhatsApp"}
+                  {selected.peerPhone || selected.peerUserId || 'WhatsApp'}
                 </span>
               </div>
               <span className="pipeline-stage-badge">
                 {pipelineStages.find(
                   (item) => item.id === selected.pipelineStage,
-                )?.label ?? "Nuevo"}
+                )?.label ?? 'Nuevo'}
               </span>
               <span className="chat-channel">
                 <span /> WhatsApp conectado
@@ -276,24 +276,24 @@ export function InboxPage(props: InboxPageProps) {
                 <MoreHorizontal size={19} />
               </button>
             </header>
-            {agentState?.status !== "enabled" && (
+            {agentState?.status !== 'enabled' && (
               <div className="takeover-notice">
                 <div>
                   <UserRound size={15} />
                   <span>
                     <b>
-                      {agentState?.status === "disabled"
-                        ? "Agente bloqueado para este contacto"
-                        : "El equipo tiene el control"}
+                      {agentState?.status === 'disabled'
+                        ? 'Agente bloqueado para este contacto'
+                        : 'El equipo tiene el control'}
                     </b>
                     <small>
-                      {agentState?.status === "disabled"
-                        ? "Solo se habilita desde Contactos."
-                        : "El agente está pausado para esta conversación."}
+                      {agentState?.status === 'disabled'
+                        ? 'Solo se habilita desde Contactos.'
+                        : 'El agente está pausado para esta conversación.'}
                     </small>
                   </span>
                 </div>
-                {agentState?.status === "paused" && (
+                {agentState?.status === 'paused' && (
                   <button onClick={onToggleAgent}>Reactivar</button>
                 )}
               </div>
@@ -329,9 +329,9 @@ export function InboxPage(props: InboxPageProps) {
                   value={draft}
                   onChange={(event) => onDraftChange(event.target.value)}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter" && !event.shiftKey) {
-                      event.preventDefault();
-                      event.currentTarget.form?.requestSubmit();
+                    if (event.key === 'Enter' && !event.shiftKey) {
+                      event.preventDefault()
+                      event.currentTarget.form?.requestSubmit()
                     }
                   }}
                   placeholder="Escribe una respuesta…"
@@ -351,7 +351,7 @@ export function InboxPage(props: InboxPageProps) {
       </section>
 
       <aside className="detail-panel">
-        {selected ? (
+        {selected != null ? (
           <>
             <div className="detail-heading">
               <span>DETALLES DEL CONTACTO</span>
@@ -370,7 +370,7 @@ export function InboxPage(props: InboxPageProps) {
               <span>
                 {selected.peerPhone ||
                   selected.peerUserId ||
-                  "Sin teléfono disponible"}
+                  'Sin teléfono disponible'}
               </span>
               <button onClick={() => onEditContact(selected)}>
                 <Pencil size={13} /> Editar nombre
@@ -381,29 +381,29 @@ export function InboxPage(props: InboxPageProps) {
               <div className="section-title">
                 <span>ASISTENTE</span>
                 <span
-                  className={`agent-state-pill ${agentState?.status !== "enabled" ? "paused" : ""}`}
+                  className={`agent-state-pill ${agentState?.status !== 'enabled' ? 'paused' : ''}`}
                 >
                   <i />
-                  {agentState?.status === "disabled"
-                    ? "Bloqueado"
-                    : agentState?.status === "paused"
-                      ? "Pausado"
-                      : "Activo"}
+                  {agentState?.status === 'disabled'
+                    ? 'Bloqueado'
+                    : agentState?.status === 'paused'
+                      ? 'Pausado'
+                      : 'Activo'}
                 </span>
               </div>
               <p>
-                {agentState?.status === "disabled"
-                  ? "Desactivado permanentemente desde Contactos."
-                  : agentState?.status === "paused"
-                    ? "Las respuestas automáticas están detenidas."
-                    : "El agente puede responder a los mensajes entrantes."}
+                {agentState?.status === 'disabled'
+                  ? 'Desactivado permanentemente desde Contactos.'
+                  : agentState?.status === 'paused'
+                    ? 'Las respuestas automáticas están detenidas.'
+                    : 'El agente puede responder a los mensajes entrantes.'}
               </p>
-              {agentState?.status !== "disabled" && (
+              {agentState?.status !== 'disabled' && (
                 <button className="control-button" onClick={onToggleAgent}>
                   <Bot size={15} />
-                  {agentState?.status === "paused"
-                    ? "Reactivar agente"
-                    : "Pausar agente"}
+                  {agentState?.status === 'paused'
+                    ? 'Reactivar agente'
+                    : 'Pausar agente'}
                 </button>
               )}
               <button className="text-control" onClick={onResetContext}>
@@ -419,20 +419,20 @@ export function InboxPage(props: InboxPageProps) {
               </div>
               <div className="info-line">
                 <span>Número</span>
-                <b>{selected.peerPhone || "No disponible"}</b>
+                <b>{selected.peerPhone || 'No disponible'}</b>
               </div>
               <div className="info-line">
                 <span>Contacto de Meta</span>
-                <b>{selected.metaName || "Sin nombre"}</b>
+                <b>{selected.metaName || 'Sin nombre'}</b>
               </div>
               <div className="info-line">
                 <span>Origen reciente</span>
                 <b>
-                  {selected.latestMessage.origin === "CUSTOMER"
-                    ? "Cliente"
-                    : selected.latestMessage.origin === "WHATSAPP_BUSINESS_APP"
-                      ? "App Business"
-                      : "CRM"}
+                  {selected.latestMessage.origin === 'CUSTOMER'
+                    ? 'Cliente'
+                    : selected.latestMessage.origin === 'WHATSAPP_BUSINESS_APP'
+                      ? 'App Business'
+                      : 'CRM'}
                 </b>
               </div>
             </div>
@@ -446,19 +446,19 @@ export function InboxPage(props: InboxPageProps) {
         )}
       </aside>
     </>
-  );
+  )
 }
 
 interface MessageHistoryProps {
-  messages: ConversationMessage[];
-  activities: ConversationActivity[];
-  selected: Conversation;
-  agentState: AgentState | null;
-  historyRef: RefObject<HTMLDivElement | null>;
-  loadingMessages: boolean;
-  loadingOlderMessages: boolean;
-  onLoadOlderMessages: () => void;
-  onImagePreview: (url: string) => void;
+  messages: ConversationMessage[]
+  activities: ConversationActivity[]
+  selected: Conversation
+  agentState: AgentState | null
+  historyRef: RefObject<HTMLDivElement | null>
+  loadingMessages: boolean
+  loadingOlderMessages: boolean
+  onLoadOlderMessages: () => void
+  onImagePreview: (url: string) => void
 }
 
 function MessageHistory(props: MessageHistoryProps) {
@@ -472,28 +472,28 @@ function MessageHistory(props: MessageHistoryProps) {
     loadingOlderMessages,
     onLoadOlderMessages,
     onImagePreview,
-  } = props;
+  } = props
   const entries = [
     ...messages.map((message) => ({
-      kind: "message" as const,
+      kind: 'message' as const,
       at: message.sentAt ?? message.receivedAt,
       key: message.wamid,
       message,
     })),
     ...activities.map((activity) => ({
-      kind: "activity" as const,
+      kind: 'activity' as const,
       at: activity.createdAt,
       key: `activity-${activity.id}`,
       activity,
     })),
-  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
 
   return (
     <div
       className="message-history"
       ref={historyRef}
       onScroll={(event) => {
-        if (event.currentTarget.scrollTop < 100) onLoadOlderMessages();
+        if (event.currentTarget.scrollTop < 100) onLoadOlderMessages()
       }}
     >
       <div className="history-date">MENSAJES RECIENTES</div>
@@ -510,22 +510,23 @@ function MessageHistory(props: MessageHistoryProps) {
         />
       ) : (
         entries.map((entry) => {
-          if (entry.kind === "activity")
+          if (entry.kind === 'activity') {
             return (
               <InternalActivity key={entry.key} activity={entry.activity} />
-            );
-          const { message } = entry;
-          const outgoing = message.origin !== "CUSTOMER";
+            )
+          }
+          const { message } = entry
+          const outgoing = message.origin !== 'CUSTOMER'
           return (
             <div
               key={message.wamid}
-              className={`message-row ${outgoing ? "outgoing" : "incoming"}`}
+              className={`message-row ${outgoing ? 'outgoing' : 'incoming'}`}
             >
               <div className="message-bubble">
                 {!outgoing && (
                   <span className="message-author">{selected.displayName}</span>
                 )}
-                {["image", "audio"].includes(message.type) ? (
+                {['image', 'audio'].includes(message.type) ? (
                   <ConversationMedia
                     conversationId={selected.id}
                     message={message}
@@ -533,16 +534,17 @@ function MessageHistory(props: MessageHistoryProps) {
                     onImageLoad={() => {
                       if (
                         message.wamid === messages.at(-1)?.wamid &&
-                        historyRef.current
-                      )
+                        historyRef.current != null
+                      ) {
                         historyRef.current.scrollTop =
-                          historyRef.current.scrollHeight;
+                          historyRef.current.scrollHeight
+                      }
                     }}
                   />
                 ) : (
                   <p>{messageText(message)}</p>
                 )}
-                {typeof message.payload.caption === "string" && (
+                {typeof message.payload.caption === 'string' && (
                   <small className="media-caption">
                     {message.payload.caption}
                   </small>
@@ -553,10 +555,10 @@ function MessageHistory(props: MessageHistoryProps) {
                 </footer>
               </div>
             </div>
-          );
+          )
         })
       )}
-      {agentState?.status === "enabled" && agentState.isResponding && (
+      {agentState?.status === 'enabled' && agentState.isResponding && (
         <div className="message-row incoming" role="status" aria-live="polite">
           <div className="agent-typing-indicator">
             <span>El agente está respondiendo</span>
@@ -570,5 +572,5 @@ function MessageHistory(props: MessageHistoryProps) {
       )}
       <div aria-hidden="true" />
     </div>
-  );
+  )
 }

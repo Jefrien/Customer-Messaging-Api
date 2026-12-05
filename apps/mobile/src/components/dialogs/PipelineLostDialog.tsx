@@ -1,12 +1,12 @@
-import type { PipelineLostReason } from "../../lib/api";
-import { lostReasons } from "../../lib/pipeline-metadata";
-import { Button } from "../ui/button";
+import type { PipelineLostReason } from '../../lib/api'
+import { lostReasons } from '../../lib/pipeline-metadata'
+import { Button } from '../ui/button'
 
 interface PipelineLostDialogProps {
-  reason: PipelineLostReason;
-  onReasonChange: (reason: PipelineLostReason) => void;
-  onConfirm: () => void;
-  onClose: () => void;
+  reason: PipelineLostReason
+  onReasonChange: (reason: PipelineLostReason) => void
+  onConfirm: () => void
+  onClose: () => void
 }
 
 export function PipelineLostDialog({
@@ -48,5 +48,5 @@ export function PipelineLostDialog({
         </footer>
       </section>
     </div>
-  );
+  )
 }

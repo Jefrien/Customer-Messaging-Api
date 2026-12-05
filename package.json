@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "node --env-file-if-exists=.env --watch src/server.ts",
     "build": "prisma generate && tsc",
+    "format:tsx": "prettier --write \"apps/**/*.tsx\"",
     "start": "node --env-file-if-exists=.env dist/server.js",
     "typecheck": "tsc --noEmit -p tsconfig.test.json",
     "db:generate": "prisma generate",
@@ -27,9 +28,9 @@
   "packageManager": "pnpm@12.25.1",
   "type": "module",
   "dependencies": {
-    "fastify": "^5.12.8",
-    "@prisma/client": "7.10.1",
     "@prisma/adapter-mariadb": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "fastify": "^5.12.8",
     "prisma": "7.10.1"
   },
   "private": true,
@@ -38,6 +39,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "prettier": "3.6.2",
     "typescript": "^6.0.3"
   }
 }

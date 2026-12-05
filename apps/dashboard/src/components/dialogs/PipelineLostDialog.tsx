@@ -1,12 +1,12 @@
-import { X } from "lucide-react";
-import type { PipelineLostReason } from "../../lib/api";
-import { pipelineLostReasons } from "../../lib/pipeline-metadata";
+import { X } from 'lucide-react'
+import type { PipelineLostReason } from '../../lib/api'
+import { pipelineLostReasons } from '../../lib/pipeline-metadata'
 
 interface PipelineLostDialogProps {
-  reason: PipelineLostReason;
-  onReasonChange: (reason: PipelineLostReason) => void;
-  onConfirm: () => void;
-  onClose: () => void;
+  reason: PipelineLostReason
+  onReasonChange: (reason: PipelineLostReason) => void
+  onConfirm: () => void
+  onClose: () => void
 }
 
 export function PipelineLostDialog({
@@ -59,5 +59,5 @@ export function PipelineLostDialog({
         </footer>
       </section>
     </div>
-  );
+  )
 }

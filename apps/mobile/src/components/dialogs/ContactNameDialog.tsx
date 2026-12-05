@@ -1,15 +1,15 @@
-import type { FormEvent } from "react";
-import { X } from "lucide-react";
-import type { Conversation } from "../../lib/api";
-import { Button } from "../ui/button";
+import type { FormEvent } from 'react'
+import { X } from 'lucide-react'
+import type { Conversation } from '../../lib/api'
+import { Button } from '../ui/button'
 
 interface ContactNameDialogProps {
-  conversation: Conversation;
-  value: string;
-  saving: boolean;
-  onChange: (value: string) => void;
-  onSave: (event: FormEvent) => void;
-  onClose: () => void;
+  conversation: Conversation
+  value: string
+  saving: boolean
+  onChange: (value: string) => void
+  onSave: (event: FormEvent) => void
+  onClose: () => void
 }
 
 export function ContactNameDialog({
@@ -24,7 +24,7 @@ export function ContactNameDialog({
     conversation.metaName ||
     conversation.peerPhone ||
     conversation.peerUserId ||
-    "Nombre del contacto";
+    'Nombre del contacto'
 
   return (
     <div className="drawer-backdrop name-editor-backdrop" onClick={onClose}>
@@ -64,7 +64,7 @@ export function ContactNameDialog({
           <small>
             {conversation.metaName
               ? `Nombre de WhatsApp: ${conversation.metaName}`
-              : "Meta no envió un nombre de perfil."}{" "}
+              : 'Meta no envió un nombre de perfil.'}{' '}
             Deja el campo vacío para volver al nombre de WhatsApp o número.
           </small>
           <div className="name-dialog-actions">
@@ -72,11 +72,11 @@ export function ContactNameDialog({
               Cancelar
             </Button>
             <Button disabled={saving}>
-              {saving ? "Guardando…" : "Guardar nombre"}
+              {saving ? 'Guardando…' : 'Guardar nombre'}
             </Button>
           </div>
         </form>
       </section>
     </div>
-  );
+  )
 }

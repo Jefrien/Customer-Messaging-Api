@@ -1,4 +1,4 @@
-import type { FormEvent } from "react";
+import type { FormEvent } from 'react'
 import {
   MessageCircle,
   MessageSquare,
@@ -6,35 +6,35 @@ import {
   Send,
   Sparkles,
   X,
-} from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+} from 'lucide-react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import type {
   AdminAssistantMessage,
   AgentConfiguration,
   AgentConfigurationInput,
   Conversation,
-} from "../lib/api";
-import { changedConfigurationLabels } from "../lib/configuration-diff";
+} from '../lib/api'
+import { changedConfigurationLabels } from '../lib/configuration-diff'
 
 interface AdminAssistantWidgetProps {
-  open: boolean;
-  messages: AdminAssistantMessage[];
-  draft: string;
-  busy: boolean;
-  proposal: AgentConfigurationInput | null;
-  conversationContextId: string | null;
-  conversations: Conversation[];
-  configuration: AgentConfiguration | null;
-  apiKeyConfigured: boolean;
-  onToggle: () => void;
-  onNewChat: () => void;
-  onClose: () => void;
-  onConversationContextChange: (id: string | null) => void;
-  onDraftChange: (draft: string) => void;
-  onSend: (event: FormEvent<HTMLFormElement>) => void;
-  onDiscardProposal: () => void;
-  onReviewProposal: () => void;
+  open: boolean
+  messages: AdminAssistantMessage[]
+  draft: string
+  busy: boolean
+  proposal: AgentConfigurationInput | null
+  conversationContextId: string | null
+  conversations: Conversation[]
+  configuration: AgentConfiguration | null
+  apiKeyConfigured: boolean
+  onToggle: () => void
+  onNewChat: () => void
+  onClose: () => void
+  onConversationContextChange: (id: string | null) => void
+  onDraftChange: (draft: string) => void
+  onSend: (event: FormEvent<HTMLFormElement>) => void
+  onDiscardProposal: () => void
+  onReviewProposal: () => void
 }
 
 export function AdminAssistantWidget(props: AdminAssistantWidgetProps) {
@@ -56,21 +56,21 @@ export function AdminAssistantWidget(props: AdminAssistantWidgetProps) {
     onSend,
     onDiscardProposal,
     onReviewProposal,
-  } = props;
+  } = props
 
   return (
     <>
       <button
         type="button"
-        className={`admin-chat-launcher ${open ? "open" : ""}`}
+        className={`admin-chat-launcher ${open ? 'open' : ''}`}
         onClick={onToggle}
         aria-label={
-          open ? "Cerrar asistente" : "Abrir asistente de configuración"
+          open ? 'Cerrar asistente' : 'Abrir asistente de configuración'
         }
       >
         <MessageSquare size={19} />
         <span>Asistente</span>
-        {proposal && <i />}
+        {proposal != null && <i />}
       </button>
       {open && (
         <aside
@@ -85,9 +85,9 @@ export function AdminAssistantWidget(props: AdminAssistantWidgetProps) {
               <span>
                 <b>Asistente de configuración</b>
                 <small>
-                  {proposal
-                    ? "Hay una propuesta pendiente"
-                    : "Disponible en todo el dashboard"}
+                  {proposal != null
+                    ? 'Hay una propuesta pendiente'
+                    : 'Disponible en todo el dashboard'}
                 </small>
               </span>
             </div>
@@ -114,7 +114,7 @@ export function AdminAssistantWidget(props: AdminAssistantWidgetProps) {
           <label className="admin-chat-context">
             Contexto de análisis
             <select
-              value={conversationContextId ?? ""}
+              value={conversationContextId ?? ''}
               onChange={(event) =>
                 onConversationContextChange(event.target.value || null)
               }
@@ -122,10 +122,10 @@ export function AdminAssistantWidget(props: AdminAssistantWidgetProps) {
               <option value="">Sin conversación adjunta</option>
               {conversations.map((conversation) => (
                 <option key={conversation.id} value={conversation.id}>
-                  {conversation.displayName} ·{" "}
+                  {conversation.displayName} ·{' '}
                   {conversation.peerPhone ||
                     conversation.peerUserId ||
-                    "sin número"}
+                    'sin número'}
                 </option>
               ))}
             </select>
@@ -150,9 +150,9 @@ export function AdminAssistantWidget(props: AdminAssistantWidgetProps) {
                 className={`admin-chat-message ${message.role}`}
                 key={`${message.role}-${index}`}
               >
-                <span>{message.role === "user" ? "Tú" : "Asistente"}</span>
+                <span>{message.role === 'user' ? 'Tú' : 'Asistente'}</span>
                 <div className="admin-chat-message-body">
-                  {message.role === "assistant" ? (
+                  {message.role === 'assistant' ? (
                     <ReactMarkdown remarkPlugins={[remarkGfm]}>
                       {message.content}
                     </ReactMarkdown>
@@ -170,16 +170,16 @@ export function AdminAssistantWidget(props: AdminAssistantWidgetProps) {
               </div>
             )}
           </div>
-          {proposal && (
+          {proposal != null && (
             <div className="admin-proposal">
               <div>
                 <b>Propuesta lista para revisar</b>
                 <span>
-                  {configuration
+                  {configuration != null
                     ? changedConfigurationLabels(configuration, proposal).join(
-                        " · ",
-                      ) || "Sin cambios detectados"
-                    : "Cargando configuración…"}
+                        ' · ',
+                      ) || 'Sin cambios detectados'
+                    : 'Cargando configuración…'}
                 </span>
               </div>
               <button
@@ -192,7 +192,7 @@ export function AdminAssistantWidget(props: AdminAssistantWidgetProps) {
               <button
                 type="button"
                 className="primary-button"
-                disabled={!configuration}
+                disabled={configuration == null}
                 onClick={onReviewProposal}
               >
                 Revisar propuesta
@@ -207,8 +207,8 @@ export function AdminAssistantWidget(props: AdminAssistantWidgetProps) {
               onChange={(event) => onDraftChange(event.target.value)}
               placeholder={
                 apiKeyConfigured
-                  ? "Describe el cambio que necesitas…"
-                  : "Configura primero la API key en Ajustes"
+                  ? 'Describe el cambio que necesitas…'
+                  : 'Configura primero la API key en Ajustes'
               }
               disabled={!apiKeyConfigured || busy}
             />
@@ -228,5 +228,5 @@ export function AdminAssistantWidget(props: AdminAssistantWidgetProps) {
         </aside>
       )}
     </>
-  );
+  )
 }

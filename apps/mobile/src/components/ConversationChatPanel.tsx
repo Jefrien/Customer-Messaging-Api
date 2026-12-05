@@ -1,4 +1,4 @@
-import { lazy, Suspense, type FormEvent, type RefObject } from "react";
+import { lazy, Suspense, type FormEvent, type RefObject } from 'react'
 import {
   Bot,
   CheckCheck,
@@ -11,45 +11,45 @@ import {
   ShieldCheck,
   Sparkles,
   UserRound,
-} from "lucide-react";
+} from 'lucide-react'
 import type {
   AgentState,
   Conversation,
   ConversationActivity,
   ConversationMessage,
-} from "../lib/api";
-import { formatTime, initials, messageText } from "../lib/presentation";
-import { stages } from "../lib/pipeline-metadata";
-import { Button } from "./ui/button";
+} from '../lib/api'
+import { formatTime, initials, messageText } from '../lib/presentation'
+import { stages } from '../lib/pipeline-metadata'
+import { Button } from './ui/button'
 
 const ConversationMedia = lazy(() =>
-  import("./ConversationMedia").then((module) => ({
+  import('./ConversationMedia').then((module) => ({
     default: module.ConversationMedia,
   })),
-);
+)
 
 interface ConversationChatPanelProps {
-  conversation: Conversation;
-  agentState: AgentState | null;
-  messages: ConversationMessage[];
-  activities: ConversationActivity[];
-  historyRef: RefObject<HTMLDivElement | null>;
-  loadingMessages: boolean;
-  loadingOlderMessages: boolean;
-  menuOpen: boolean;
-  draft: string;
-  sending: boolean;
-  onBack: () => void;
-  onLoadOlderMessages: () => void;
-  onToggleAgent: () => void;
-  onToggleContactAgent: () => void;
-  onOpenNameEditor: () => void;
-  onResetContext: () => void;
-  onOpenSettings: () => void;
-  onMenuOpenChange: (open: boolean) => void;
-  onImagePreview: (url: string) => void;
-  onDraftChange: (value: string) => void;
-  onSendMessage: (event: FormEvent) => void;
+  conversation: Conversation
+  agentState: AgentState | null
+  messages: ConversationMessage[]
+  activities: ConversationActivity[]
+  historyRef: RefObject<HTMLDivElement | null>
+  loadingMessages: boolean
+  loadingOlderMessages: boolean
+  menuOpen: boolean
+  draft: string
+  sending: boolean
+  onBack: () => void
+  onLoadOlderMessages: () => void
+  onToggleAgent: () => void
+  onToggleContactAgent: () => void
+  onOpenNameEditor: () => void
+  onResetContext: () => void
+  onOpenSettings: () => void
+  onMenuOpenChange: (open: boolean) => void
+  onImagePreview: (url: string) => void
+  onDraftChange: (value: string) => void
+  onSendMessage: (event: FormEvent) => void
 }
 
 export function ConversationChatPanel(props: ConversationChatPanelProps) {
@@ -75,27 +75,27 @@ export function ConversationChatPanel(props: ConversationChatPanelProps) {
     onImagePreview,
     onDraftChange,
     onSendMessage,
-  } = props;
+  } = props
   const displayName =
     conversation.displayName ||
     conversation.peerPhone ||
     conversation.peerUserId ||
-    "Contacto";
+    'Contacto'
 
   const historyEntries = [
     ...messages.map((message) => ({
-      kind: "message" as const,
+      kind: 'message' as const,
       at: message.sentAt ?? message.receivedAt,
       key: message.wamid,
       message,
     })),
     ...activities.map((activity) => ({
-      kind: "activity" as const,
+      kind: 'activity' as const,
       at: activity.createdAt,
       key: `activity-${activity.id}`,
       activity,
     })),
-  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
 
   return (
     <>
@@ -117,14 +117,14 @@ export function ConversationChatPanel(props: ConversationChatPanelProps) {
           </span>
           <small className="pipeline-stage-badge">
             {stages.find((stage) => stage.id === conversation.pipelineStage)
-              ?.label ?? "Nuevo"}
+              ?.label ?? 'Nuevo'}
           </small>
         </div>
         <div className="chat-header-actions">
           <button
-            className={`agent-pill ${agentState?.status !== "enabled" ? "paused" : ""}`}
+            className={`agent-pill ${agentState?.status !== 'enabled' ? 'paused' : ''}`}
             onClick={() => {
-              if (agentState?.status !== "disabled") onToggleAgent();
+              if (agentState?.status !== 'disabled') onToggleAgent()
             }}
             title={agentTitle(agentState)}
           >
@@ -147,9 +147,9 @@ export function ConversationChatPanel(props: ConversationChatPanelProps) {
                 </button>
                 <button onClick={onToggleContactAgent}>
                   <Bot size={16} />
-                  {agentState?.status === "disabled"
-                    ? "Habilitar IA para este contacto"
-                    : "Desactivar IA permanentemente"}
+                  {agentState?.status === 'disabled'
+                    ? 'Habilitar IA para este contacto'
+                    : 'Desactivar IA permanentemente'}
                 </button>
                 <button onClick={onResetContext}>
                   <Sparkles size={16} /> Reiniciar contexto
@@ -163,22 +163,22 @@ export function ConversationChatPanel(props: ConversationChatPanelProps) {
         </div>
       </header>
 
-      {agentState?.status !== "enabled" && (
+      {agentState?.status !== 'enabled' && (
         <div className="takeover-banner">
           <div className="takeover-icon">
             <UserRound size={15} />
           </div>
           <span>
             <strong>
-              {agentState?.status === "disabled"
-                ? "Agente desactivado para este contacto."
-                : "El equipo tiene el control."}
-            </strong>{" "}
-            {agentState?.status === "disabled"
-              ? "El bloqueo se mantiene hasta que lo quites."
-              : "El agente no responderá en este chat."}
+              {agentState?.status === 'disabled'
+                ? 'Agente desactivado para este contacto.'
+                : 'El equipo tiene el control.'}
+            </strong>{' '}
+            {agentState?.status === 'disabled'
+              ? 'El bloqueo se mantiene hasta que lo quites.'
+              : 'El agente no responderá en este chat.'}
           </span>
-          {agentState?.status === "paused" && (
+          {agentState?.status === 'paused' && (
             <button onClick={onToggleAgent}>Reactivar agente</button>
           )}
         </div>
@@ -188,7 +188,7 @@ export function ConversationChatPanel(props: ConversationChatPanelProps) {
         className="chat-background"
         ref={historyRef}
         onScroll={(event) => {
-          if (event.currentTarget.scrollTop < 90) onLoadOlderMessages();
+          if (event.currentTarget.scrollTop < 90) onLoadOlderMessages()
         }}
       >
         <div className="date-chip">HOY</div>
@@ -203,25 +203,25 @@ export function ConversationChatPanel(props: ConversationChatPanelProps) {
           </div>
         ) : (
           historyEntries.map((entry) => {
-            if (entry.kind === "activity")
+            if (entry.kind === 'activity')
               return (
                 <div key={entry.key} className="pipeline-activity-row">
                   <span>{entry.activity.summary}</span>
                   <time>{formatTime(entry.activity.createdAt)}</time>
                 </div>
-              );
-            const { message } = entry;
-            const outgoing = message.origin !== "CUSTOMER";
+              )
+            const { message } = entry
+            const outgoing = message.origin !== 'CUSTOMER'
             return (
               <div
                 key={message.wamid}
-                className={`message-line ${outgoing ? "outgoing" : "incoming"}`}
+                className={`message-line ${outgoing ? 'outgoing' : 'incoming'}`}
               >
                 <div className="message-bubble">
                   {!outgoing && (
                     <span className="message-sender">{displayName}</span>
                   )}
-                  {message.type === "image" || message.type === "audio" ? (
+                  {message.type === 'image' || message.type === 'audio' ? (
                     <Suspense
                       fallback={
                         <div className="media-loading">Cargando medio…</div>
@@ -246,10 +246,10 @@ export function ConversationChatPanel(props: ConversationChatPanelProps) {
                   </div>
                 </div>
               </div>
-            );
+            )
           })
         )}
-        {agentState?.status === "enabled" && agentState.isResponding && (
+        {agentState?.status === 'enabled' && agentState.isResponding && (
           <div
             className="message-line incoming"
             role="status"
@@ -304,28 +304,28 @@ export function ConversationChatPanel(props: ConversationChatPanelProps) {
         </form>
       </div>
     </>
-  );
+  )
 }
 
 function agentLabel(state: AgentState | null) {
-  if (state?.status === "disabled") return "IA desactivada";
-  if (state?.status === "paused") return "Equipo al mando";
-  return "Agente activo";
+  if (state?.status === 'disabled') return 'IA desactivada'
+  if (state?.status === 'paused') return 'Equipo al mando'
+  return 'Agente activo'
 }
 
 function agentTitle(state: AgentState | null) {
-  if (state?.status === "disabled")
-    return "Desactivado permanentemente para este contacto";
-  if (state?.status === "paused") return "Reactivar agente en este chat";
-  return "Pausar agente en este chat";
+  if (state?.status === 'disabled')
+    return 'Desactivado permanentemente para este contacto'
+  if (state?.status === 'paused') return 'Reactivar agente en este chat'
+  return 'Pausar agente en este chat'
 }
 
 export function InboxWelcome({
   conversationCount,
   unreadCount,
 }: {
-  conversationCount: number;
-  unreadCount: number;
+  conversationCount: number
+  unreadCount: number
 }) {
   return (
     <div className="welcome-panel">
@@ -362,5 +362,5 @@ export function InboxWelcome({
         </div>
       </div>
     </div>
-  );
+  )
 }

@@ -1,11 +1,11 @@
-import { X } from "lucide-react";
+import { X } from 'lucide-react'
 
 export function ImagePreviewDialog({
   imageUrl,
   onClose,
 }: {
-  imageUrl: string;
-  onClose: () => void;
+  imageUrl: string
+  onClose: () => void
 }) {
   return (
     <div className="image-dialog-backdrop" onClick={onClose}>
@@ -27,5 +27,5 @@ export function ImagePreviewDialog({
         <img src={imageUrl} alt="Imagen del mensaje ampliada" />
       </section>
     </div>
-  );
+  )
 }

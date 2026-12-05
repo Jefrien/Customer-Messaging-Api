@@ -1,4 +1,4 @@
-import type { Dispatch, FormEvent, SetStateAction } from "react";
+import type { Dispatch, FormEvent, SetStateAction } from 'react'
 import {
   Check,
   FileText,
@@ -8,33 +8,33 @@ import {
   ShieldCheck,
   Sparkles,
   WandSparkles,
-} from "lucide-react";
+} from 'lucide-react'
 import type {
   AgentConfiguration,
   AgentConfigurationRevision,
   AgentCustomTool,
-} from "../lib/api";
-import { CustomToolEditor } from "../components/CustomToolEditor";
+} from '../lib/api'
+import { CustomToolEditor } from '../components/CustomToolEditor'
 
 interface AgentConfigurationPageProps {
-  configuration: AgentConfiguration | null;
-  configurationDraft: AgentConfiguration | null;
-  setConfigurationDraft: Dispatch<SetStateAction<AgentConfiguration | null>>;
-  history: AgentConfigurationRevision[];
-  loadingConfiguration: boolean;
-  savingConfiguration: boolean;
-  restoringVersion: number | null;
-  configurationDirty: boolean;
-  openAiKeyConfigured: boolean;
-  customToolEditor: AgentCustomTool | null;
-  onTestAgent: () => void;
-  onPublish: (event?: FormEvent<HTMLFormElement>) => Promise<boolean>;
-  onCreateCustomTool: () => void;
-  onEditCustomTool: (tool: AgentCustomTool) => void;
-  onSaveCustomTool: (tool: AgentCustomTool) => void;
-  onDeleteCustomTool: (id: string) => void;
-  onCloseCustomTool: () => void;
-  onRestore: (revision: AgentConfigurationRevision) => void;
+  configuration: AgentConfiguration | null
+  configurationDraft: AgentConfiguration | null
+  setConfigurationDraft: Dispatch<SetStateAction<AgentConfiguration | null>>
+  history: AgentConfigurationRevision[]
+  loadingConfiguration: boolean
+  savingConfiguration: boolean
+  restoringVersion: number | null
+  configurationDirty: boolean
+  openAiKeyConfigured: boolean
+  customToolEditor: AgentCustomTool | null
+  onTestAgent: () => void
+  onPublish: (event?: FormEvent<HTMLFormElement>) => Promise<boolean>
+  onCreateCustomTool: () => void
+  onEditCustomTool: (tool: AgentCustomTool) => void
+  onSaveCustomTool: (tool: AgentCustomTool) => void
+  onDeleteCustomTool: (id: string) => void
+  onCloseCustomTool: () => void
+  onRestore: (revision: AgentConfigurationRevision) => void
 }
 
 export function AgentConfigurationPage(props: AgentConfigurationPageProps) {
@@ -57,7 +57,7 @@ export function AgentConfigurationPage(props: AgentConfigurationPageProps) {
     onDeleteCustomTool,
     onCloseCustomTool,
     onRestore,
-  } = props;
+  } = props
   return (
     <section className="page-workspace agent-page">
       <header className="page-heading">
@@ -73,13 +73,13 @@ export function AgentConfigurationPage(props: AgentConfigurationPageProps) {
           <button
             type="button"
             className="secondary-button"
-            disabled={!configurationDraft || !openAiKeyConfigured}
+            disabled={configurationDraft == null || !openAiKeyConfigured}
             onClick={onTestAgent}
           >
             <MessageSquare size={15} />
             Probar agente
           </button>
-          {configuration && (
+          {configuration != null && (
             <div className="version-badge">
               <span>PUBLICADA</span>
               <b>v{configuration.version}</b>
@@ -87,7 +87,9 @@ export function AgentConfigurationPage(props: AgentConfigurationPageProps) {
           )}
         </div>
       </header>
-      {loadingConfiguration || !configurationDraft || !configuration ? (
+      {loadingConfiguration ||
+      configurationDraft == null ||
+      configuration == null ? (
         <div className="page-loading">Cargando configuración…</div>
       ) : (
         <div className="agent-settings-layout">
@@ -157,10 +159,10 @@ export function AgentConfigurationPage(props: AgentConfigurationPageProps) {
                 />
                 <small>
                   Estas reglas comerciales llegan al agente y también las puede
-                  revisar y editar el asistente administrativo.{" "}
+                  revisar y editar el asistente administrativo.{' '}
                   {configurationDraft.operationalRules.length.toLocaleString(
-                    "es-GT",
-                  )}{" "}
+                    'es-GT',
+                  )}{' '}
                   / 30,000 caracteres.
                 </small>
               </label>
@@ -193,7 +195,7 @@ export function AgentConfigurationPage(props: AgentConfigurationPageProps) {
                   }
                 />
                 <small>
-                  {configurationDraft.knowledge.length.toLocaleString("es-GT")}{" "}
+                  {configurationDraft.knowledge.length.toLocaleString('es-GT')}{' '}
                   / 60,000 caracteres
                 </small>
               </label>
@@ -219,7 +221,7 @@ export function AgentConfigurationPage(props: AgentConfigurationPageProps) {
                 </span>
                 <button
                   type="button"
-                  className={`switch ${configurationDraft.tools.send_catalog_image ? "on" : ""}`}
+                  className={`switch ${configurationDraft.tools.send_catalog_image ? 'on' : ''}`}
                   role="switch"
                   aria-checked={configurationDraft.tools.send_catalog_image}
                   onClick={() =>
@@ -246,7 +248,7 @@ export function AgentConfigurationPage(props: AgentConfigurationPageProps) {
                 </span>
                 <button
                   type="button"
-                  className={`switch ${configurationDraft.tools.create_customer_order ? "on" : ""}`}
+                  className={`switch ${configurationDraft.tools.create_customer_order ? 'on' : ''}`}
                   role="switch"
                   aria-checked={configurationDraft.tools.create_customer_order}
                   onClick={() =>
@@ -306,10 +308,10 @@ export function AgentConfigurationPage(props: AgentConfigurationPageProps) {
               </div>
               <p className="custom-tools-security">
                 Las acciones de WhatsApp se envían mediante Meta. Las
-                solicitudes HTTP solo permiten dominios listados en{" "}
+                solicitudes HTTP solo permiten dominios listados en{' '}
                 <code>AGENT_HTTP_ALLOWED_HOSTS</code> del API y worker. Para
-                credenciales usa referencias{" "}
-                <code>{"{{secret:ENV_NAME}}"}</code>; nunca escribas una clave
+                credenciales usa referencias{' '}
+                <code>{'{{secret:ENV_NAME}}'}</code>; nunca escribas una clave
                 directamente.
               </p>
               <div className="custom-tool-list">
@@ -317,7 +319,7 @@ export function AgentConfigurationPage(props: AgentConfigurationPageProps) {
                   <button
                     type="button"
                     key={tool.id}
-                    className={`custom-tool-card ${tool.enabled ? "" : "disabled"}`}
+                    className={`custom-tool-card ${tool.enabled ? '' : 'disabled'}`}
                     onClick={() =>
                       onEditCustomTool({
                         ...tool,
@@ -326,7 +328,7 @@ export function AgentConfigurationPage(props: AgentConfigurationPageProps) {
                           enumValues: [...parameter.enumValues],
                         })),
                         action:
-                          tool.action.type === "http_request"
+                          tool.action.type === 'http_request'
                             ? {
                                 ...tool.action,
                                 headers: tool.action.headers.map((header) => ({
@@ -345,18 +347,18 @@ export function AgentConfigurationPage(props: AgentConfigurationPageProps) {
                       <small>{tool.description}</small>
                     </span>
                     <span className="custom-tool-badge">
-                      {tool.action.type === "http_request"
+                      {tool.action.type === 'http_request'
                         ? `${tool.action.method} · HTTP`
-                        : tool.action.type === "send_message"
-                          ? "Meta · texto"
-                          : tool.action.type === "send_image"
-                            ? "Meta · imagen"
-                            : "Meta · texto + imagen"}
+                        : tool.action.type === 'send_message'
+                          ? 'Meta · texto'
+                          : tool.action.type === 'send_image'
+                            ? 'Meta · imagen'
+                            : 'Meta · texto + imagen'}
                     </span>
                     <span
-                      className={`custom-tool-status ${tool.enabled ? "active" : ""}`}
+                      className={`custom-tool-status ${tool.enabled ? 'active' : ''}`}
                     >
-                      {tool.enabled ? "Activa" : "Pausada"}
+                      {tool.enabled ? 'Activa' : 'Pausada'}
                     </span>
                   </button>
                 ))}
@@ -377,7 +379,7 @@ export function AgentConfigurationPage(props: AgentConfigurationPageProps) {
                 className="primary-button"
                 disabled={savingConfiguration || !configurationDirty}
               >
-                {savingConfiguration ? "Publicando…" : "Guardar y publicar"}
+                {savingConfiguration ? 'Publicando…' : 'Guardar y publicar'}
                 <Check size={16} />
               </button>
             </div>
@@ -392,7 +394,7 @@ export function AgentConfigurationPage(props: AgentConfigurationPageProps) {
             </div>
             {history.map((revision) => (
               <article
-                className={`revision-card ${revision.version === configuration.version ? "latest" : ""}`}
+                className={`revision-card ${revision.version === configuration.version ? 'latest' : ''}`}
                 key={revision.version}
               >
                 <div className="revision-timeline">
@@ -406,13 +408,13 @@ export function AgentConfigurationPage(props: AgentConfigurationPageProps) {
                     )}
                   </div>
                   <time>
-                    {new Date(revision.createdAt).toLocaleString("es-GT", {
-                      dateStyle: "medium",
-                      timeStyle: "short",
+                    {new Date(revision.createdAt).toLocaleString('es-GT', {
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
                     })}
                   </time>
                   <small>
-                    {revision.updatedBy || "Sistema"} · {revision.model}
+                    {revision.updatedBy || 'Sistema'} · {revision.model}
                   </small>
                   {revision.version !== configuration.version && (
                     <button
@@ -421,8 +423,8 @@ export function AgentConfigurationPage(props: AgentConfigurationPageProps) {
                     >
                       <RotateCcw size={12} />
                       {restoringVersion === revision.version
-                        ? "Restaurando…"
-                        : "Restaurar versión"}
+                        ? 'Restaurando…'
+                        : 'Restaurar versión'}
                     </button>
                   )}
                 </div>
@@ -431,7 +433,7 @@ export function AgentConfigurationPage(props: AgentConfigurationPageProps) {
           </aside>
         </div>
       )}
-      {customToolEditor && (
+      {customToolEditor != null && (
         <CustomToolEditor
           tool={customToolEditor}
           onSave={onSaveCustomTool}
@@ -440,5 +442,5 @@ export function AgentConfigurationPage(props: AgentConfigurationPageProps) {
         />
       )}
     </section>
-  );
+  )
 }

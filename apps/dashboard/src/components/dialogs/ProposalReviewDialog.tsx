@@ -1,17 +1,14 @@
-import { Check, X } from "lucide-react";
-import type {
-  AgentConfiguration,
-  AgentConfigurationInput,
-} from "../../lib/api";
-import { configurationProposalChanges } from "../../lib/configuration-diff";
+import { Check, X } from 'lucide-react'
+import type { AgentConfiguration, AgentConfigurationInput } from '../../lib/api'
+import { configurationProposalChanges } from '../../lib/configuration-diff'
 
 interface ProposalReviewDialogProps {
-  current: AgentConfiguration;
-  proposal: AgentConfigurationInput;
-  saving: boolean;
-  onClose: () => void;
-  onDiscard: () => void;
-  onApprove: () => void;
+  current: AgentConfiguration
+  proposal: AgentConfigurationInput
+  saving: boolean
+  onClose: () => void
+  onDiscard: () => void
+  onApprove: () => void
 }
 
 export function ProposalReviewDialog({
@@ -22,7 +19,7 @@ export function ProposalReviewDialog({
   onDiscard,
   onApprove,
 }: ProposalReviewDialogProps) {
-  const changes = configurationProposalChanges(current, proposal);
+  const changes = configurationProposalChanges(current, proposal)
   return (
     <div className="modal-backdrop proposal-review-backdrop" onClick={onClose}>
       <section
@@ -81,11 +78,11 @@ export function ProposalReviewDialog({
             disabled={saving || changes.length === 0}
             onClick={onApprove}
           >
-            {saving ? "Publicando…" : "Aprobar y publicar"}
+            {saving ? 'Publicando…' : 'Aprobar y publicar'}
             <Check size={15} />
           </button>
         </footer>
       </section>
     </div>
-  );
+  )
 }
