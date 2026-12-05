@@ -4,7 +4,7 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Bot, CheckCheck, ChevronLeft, CircleHelp, MoreHorizontal, Pencil, Send, Settings2, ShieldCheck, Sparkles, UserRound, X } from 'lucide-react';
-import { api, type AgentState, type Conversation, type ConversationActivity, type ConversationMessage, type CustomerOrder, type PipelineCard, type PipelineLostReason, type PipelineStage } from './lib/api';
+import { api, type AgentState, type Conversation, type ConversationActivity, type ConversationMessage, type PipelineCard, type PipelineLostReason } from './lib/api';
 import { clearSession, readSession } from './lib/session';
 import { Button } from './components/ui/button';
 import { ConversationSidebar } from './components/ConversationSidebar';
@@ -13,6 +13,8 @@ import { MobileNavigation } from './components/MobileNavigation';
 import type { StaffUser } from './pages/LoginPage';
 import { stages, lostReasons } from './lib/pipeline-metadata';
 import { formatTime, initials, messageText } from './lib/presentation';
+import { useOrders } from './hooks/useOrders';
+import { usePipeline } from './hooks/usePipeline';
 import type { WorkspaceView } from './types';
 
 const LoginPage = lazy(() => import('./pages/LoginPage').then((module) => ({ default: module.LoginPage })));
@@ -37,9 +39,6 @@ export default function AppShell() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [messages, setMessages] = useState<ConversationMessage[]>([]);
   const [activities, setActivities] = useState<ConversationActivity[]>([]);
-  const [pipelineCards, setPipelineCards] = useState<PipelineCard[]>([]);
-  const [pipelineLoading, setPipelineLoading] = useState(false);
-  const [pipelineHasMore, setPipelineHasMore] = useState(false);
   const [lostTarget, setLostTarget] = useState<PipelineCard | null>(null);
   const [lostReason, setLostReason] = useState<PipelineLostReason>('NO_RESPONSE');
   const [messageCursor, setMessageCursor] = useState<string | null>(null);
@@ -60,10 +59,6 @@ export default function AppShell() {
   const [nameEditorOpen, setNameEditorOpen] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [savingName, setSavingName] = useState(false);
-  const [orderView, setOrderView] = useState<'pending' | 'registered'>('pending');
-  const [orders, setOrders] = useState<CustomerOrder[]>([]);
-  const [loadingOrders, setLoadingOrders] = useState(false);
-  const [registeringOrderId, setRegisteringOrderId] = useState<string | null>(null);
   const [pushState, setPushState] = useState<PushState>('inactive');
   const lastReadWamid = useRef(new Map<string, string>());
   const pushToken = useRef<string | null>(null);
@@ -92,31 +87,6 @@ export default function AppShell() {
     const result = await api.conversations();
     setConversations(result.items);
   }, []);
-
-  const loadOrders = useCallback(async (view = orderView) => {
-    setLoadingOrders(true);
-    try { setOrders((await api.orders(view)).items); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudieron cargar los pedidos'); }
-    finally { setLoadingOrders(false); }
-  }, [orderView]);
-
-  const loadPipeline = useCallback(async () => {
-    setPipelineLoading(true);
-    try { const result = await api.pipeline(); setPipelineCards(result.items); setPipelineHasMore(result.hasMore); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo cargar el pipeline'); }
-    finally { setPipelineLoading(false); }
-  }, []);
-
-  async function movePipeline(id: string, stage: PipelineStage, reason: PipelineLostReason | null = null) {
-    try { await api.movePipeline(id, stage, reason); await Promise.all([loadPipeline(), loadConversations()]); if (selectedId === id) await loadDetail(id); setNotice(`Conversación movida a ${stages.find((item) => item.id === stage)?.label ?? stage}`); }
-    catch (error) { setError(error instanceof Error ? error.message : 'No se pudo mover la conversación'); }
-  }
-
-  async function deletePipelineOpportunity(card: PipelineCard) {
-    if (!window.confirm(`¿Quitar a ${card.displayName} del pipeline? La conversación y sus mensajes se conservarán.`)) return;
-    try { await api.deletePipeline(card.id); await Promise.all([loadPipeline(), loadConversations()]); setNotice('Oportunidad quitada del pipeline'); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo quitar del pipeline'); }
-  }
 
   const loadDetail = useCallback(async (id: string, showSpinner = false) => {
     if (showSpinner) setLoadingMessages(true);
@@ -149,6 +119,9 @@ export default function AppShell() {
       if (showSpinner) setLoadingMessages(false);
     }
   }, [loadConversations]);
+
+  const pipeline = usePipeline({ enabled: workspaceView === 'pipeline' && Boolean(user), selectedId, refreshConversations: loadConversations, refreshSelectedConversation: loadDetail, onError: setError, onNotice: setNotice });
+  const orders = useOrders({ enabled: workspaceView === 'orders' && Boolean(user), onError: setError, onNotice: setNotice, onPipelineChanged: pipeline.refresh });
 
   const loadOlderMessages = useCallback(async () => {
     if (!selectedId || !messageCursor || loadingOlderMessages) return;
@@ -233,11 +206,6 @@ export default function AppShell() {
     if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') setPushState('inactive');
     else setPushState('unavailable');
   }, []);
-
-  useEffect(() => {
-    if (workspaceView === 'orders' && user) void loadOrders();
-    if (workspaceView === 'pipeline' && user) void loadPipeline();
-  }, [workspaceView, orderView, user, loadOrders, loadPipeline]);
 
   useEffect(() => {
     if (!showAdmin || !user) return;
@@ -401,15 +369,7 @@ export default function AppShell() {
     }
   }
 
-  async function registerOrder(order: CustomerOrder) {
-    setRegisteringOrderId(order.id);
-    try {
-      await api.registerOrder(order.id);
-      setNotice('Pedido movido a Registrados');
-      await Promise.all([loadOrders(orderView), loadPipeline()]);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo actualizar el pedido'); }
-    finally { setRegisteringOrderId(null); }
-  }
+
 
   async function saveTestMode(event: FormEvent) {
     event.preventDefault();
@@ -444,7 +404,7 @@ export default function AppShell() {
     />
 
     <section className="chat-panel">
-      {workspaceView === 'pipeline' ? <Suspense fallback={<div className="orders-empty">Cargando pipeline…</div>}><PipelinePage items={pipelineCards} loading={pipelineLoading} hasMore={pipelineHasMore} onOpen={openPipelineCard} onMove={movePipeline} onLose={setLostTarget} onDelete={(card) => void deletePipelineOpportunity(card)} /></Suspense> : workspaceView === 'orders' ? <Suspense fallback={<div className="orders-empty">Cargando pedidos…</div>}><OrdersPage view={orderView} orders={orders} loading={loadingOrders} registeringOrderId={registeringOrderId} onViewChange={setOrderView} onRegister={(order) => void registerOrder(order)} /></Suspense> : !selected ? <div className="welcome-panel"><div className="welcome-art"><div className="art-orbit orbit-one"/><div className="art-orbit orbit-two"/><div className="art-center"><span>dt</span><Sparkles size={22}/></div><div className="art-bubble bubble-one">Hola ✨</div><div className="art-bubble bubble-two"><CheckCheck size={15}/> Entregado</div></div><p className="eyebrow">ATENCIÓN CON CARIÑO</p><h2>Tus conversaciones,<br/><em>listas para continuar.</em></h2><p>Selecciona un chat de la bandeja y sigue la conversación desde aquí.</p><div className="welcome-stats"><div><strong>{conversations.length}</strong><span>conversaciones</span></div><i/><div><strong>{conversations.filter((item) => item.unread).length}</strong><span>por atender</span></div></div></div> : <>
+      {workspaceView === 'pipeline' ? <Suspense fallback={<div className="orders-empty">Cargando pipeline…</div>}><PipelinePage items={pipeline.items} loading={pipeline.loading} hasMore={pipeline.hasMore} onOpen={openPipelineCard} onMove={(id, stage, reason) => void pipeline.move(id, stage, reason ?? null)} onLose={setLostTarget} onDelete={(card) => void pipeline.remove(card)} /></Suspense> : workspaceView === 'orders' ? <Suspense fallback={<div className="orders-empty">Cargando pedidos…</div>}><OrdersPage view={orders.view} orders={orders.orders} loading={orders.loading} registeringOrderId={orders.registeringId} onViewChange={orders.setView} onRegister={(order) => void orders.register(order)} /></Suspense> : !selected ? <div className="welcome-panel"><div className="welcome-art"><div className="art-orbit orbit-one"/><div className="art-orbit orbit-two"/><div className="art-center"><span>dt</span><Sparkles size={22}/></div><div className="art-bubble bubble-one">Hola ✨</div><div className="art-bubble bubble-two"><CheckCheck size={15}/> Entregado</div></div><p className="eyebrow">ATENCIÓN CON CARIÑO</p><h2>Tus conversaciones,<br/><em>listas para continuar.</em></h2><p>Selecciona un chat de la bandeja y sigue la conversación desde aquí.</p><div className="welcome-stats"><div><strong>{conversations.length}</strong><span>conversaciones</span></div><i/><div><strong>{conversations.filter((item) => item.unread).length}</strong><span>por atender</span></div></div></div> : <>
         <header className="chat-header">
           <Button variant="ghost" size="icon" className="back-button" aria-label="Volver a la bandeja" onClick={() => setSelectedId(null)}><ChevronLeft size={22}/></Button>
           <div className="avatar avatar-chat">{initials(selected.displayName || selected.peerPhone || selected.peerUserId || 'C')}</div>
@@ -468,7 +428,7 @@ export default function AppShell() {
     {imagePreviewUrl && <div className="image-preview-backdrop" role="presentation" onClick={() => setImagePreviewUrl(null)}><section className="image-preview-dialog" role="dialog" aria-modal="true" aria-label="Imagen del mensaje ampliada" onClick={(event) => event.stopPropagation()}><button type="button" className="image-preview-close" onClick={() => setImagePreviewUrl(null)} aria-label="Cerrar imagen"><X size={20}/></button><img src={imagePreviewUrl} alt="Imagen del mensaje ampliada" /></section></div>}
 
     {(error || notice) && <div className={`toast ${error ? 'toast-error' : ''}`} role="status"><span>{error || notice}</span><button onClick={() => { setError(''); setNotice(''); }} aria-label="Cerrar"><X size={16}/></button></div>}
-    {lostTarget && <div className="drawer-backdrop" onClick={() => setLostTarget(null)}><section className="pipeline-reason-dialog" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}><h2>Marcar como perdido</h2><p>Este motivo solo lo verá el equipo.</p><label>Motivo<select value={lostReason} onChange={(event) => setLostReason(event.target.value as PipelineLostReason)}>{lostReasons.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label><footer><Button variant="ghost" onClick={() => setLostTarget(null)}>Cancelar</Button><Button onClick={() => { void movePipeline(lostTarget.id, 'LOST', lostReason); setLostTarget(null); }}>Confirmar</Button></footer></section></div>}
+    {lostTarget && <div className="drawer-backdrop" onClick={() => setLostTarget(null)}><section className="pipeline-reason-dialog" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}><h2>Marcar como perdido</h2><p>Este motivo solo lo verá el equipo.</p><label>Motivo<select value={lostReason} onChange={(event) => setLostReason(event.target.value as PipelineLostReason)}>{lostReasons.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label><footer><Button variant="ghost" onClick={() => setLostTarget(null)}>Cancelar</Button><Button onClick={() => { void pipeline.move(lostTarget.id, 'LOST', lostReason); setLostTarget(null); }}>Confirmar</Button></footer></section></div>}
     <MobileNavigation view={workspaceView} email={user.email} onNavigate={(view) => { setSelectedId(null); setWorkspaceView(view); }} onOpenSettings={() => setShowAdmin(true)} />
   </main><Outlet /></>;
 }

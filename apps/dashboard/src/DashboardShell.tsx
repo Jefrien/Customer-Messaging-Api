@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -9,8 +9,8 @@ import {
   UserRound, Users, WandSparkles, X,
 } from 'lucide-react';
 import {
-  api, clearSession, readSession, type AdminAssistantMessage, type AgentConfiguration, type AgentConfigurationInput, type AgentConfigurationRevision, type AgentMenuProduct, type AgentCustomTool,
-  type AgentState, type AgentTraceEvent, type Conversation, type ConversationActivity, type ConversationMessage, type CustomerOrder, type PipelineCard, type PipelineLostReason, type PipelineStage,
+  api, clearSession, readSession, type AdminAssistantMessage, type AgentConfiguration, type AgentConfigurationInput, type AgentMenuProduct, type AgentCustomTool,
+  type Conversation, type PipelineCard, type PipelineLostReason,
 } from './lib/api';
 import { ConversationMedia } from './components/ConversationMedia';
 import { EmptyState } from './components/EmptyState';
@@ -20,9 +20,14 @@ import { pipelineLostReasons, pipelineStages } from './lib/pipeline-metadata';
 import type { PipelineBoard as PipelineBoardType } from './pages/PipelinePage';
 import type { InternalActivity as InternalActivityType } from './pages/PipelinePage';
 import type { AdminUser } from './pages/LoginPage';
-import type { OrderView } from './pages/OrdersPage';
 import { DashboardNavigation, type DashboardSection } from './components/DashboardNavigation';
 import { agentTestStorageKey, initials, messageText, timeLabel } from './lib/presentation';
+import { useOrders } from './hooks/useOrders';
+import { usePipeline } from './hooks/usePipeline';
+import { useAgentConfiguration } from './hooks/useAgentConfiguration';
+import { useAdminAssistant } from './hooks/useAdminAssistant';
+import { useAgentTrace } from './hooks/useAgentTrace';
+import { useInboxData } from './hooks/useInboxData';
 
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
 const LoginPage = lazy(() => import('./pages/LoginPage').then((module) => ({ default: module.LoginPage })));
@@ -78,45 +83,60 @@ export function DashboardShell() {
   const pages: Page[] = ['dashboard', 'inbox', 'contacts', 'orders', 'pipeline', 'menu', 'agent', 'settings'];
   const page: Page = pages.includes(route.section as Page) ? route.section as Page : 'dashboard';
   function setPage(nextPage: Page) { navigate(`/${nextPage}`); }
-  const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedId, setSelectedIdState] = useState<string | null>(route.conversationId ?? null);
   function setSelectedId(id: string | null) {
     setSelectedIdState(id);
     if (id) navigate(`/inbox/${encodeURIComponent(id)}`);
     else if (page === 'inbox' && route.conversationId) navigate('/inbox');
   }
-  const [messages, setMessages] = useState<ConversationMessage[]>([]);
-  const [conversationActivities, setConversationActivities] = useState<ConversationActivity[]>([]);
-  const [pipelineCards, setPipelineCards] = useState<PipelineCard[]>([]);
-  const [loadingPipeline, setLoadingPipeline] = useState(false);
-  const [pipelineHasMore, setPipelineHasMore] = useState(false);
   const [lostTarget, setLostTarget] = useState<PipelineCard | null>(null);
   const [lostReason, setLostReason] = useState<PipelineLostReason>('NO_RESPONSE');
-  const [messageCursor, setMessageCursor] = useState<string | null>(null);
-  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
-  const [agentState, setAgentState] = useState<AgentState | null>(null);
   const [agentTraceOpen, setAgentTraceOpen] = useState(false);
-  const [agentTraceEvents, setAgentTraceEvents] = useState<AgentTraceEvent[]>([]);
-  const [agentTraceCursor, setAgentTraceCursor] = useState<string | null>(null);
-  const [agentTraceLoading, setAgentTraceLoading] = useState(false);
-  const [agentTraceError, setAgentTraceError] = useState('');
-  const [agentTraceErrorsOnly, setAgentTraceErrorsOnly] = useState(false);
+  const agentTrace = useAgentTrace(selectedId, agentTraceOpen);
+  const { events: agentTraceEvents, cursor: agentTraceCursor, loading: agentTraceLoading, error: agentTraceError, errorsOnly: agentTraceErrorsOnly, setErrorsOnly: setAgentTraceErrorsOnly, refresh: refreshAgentTrace, loadOlder: loadOlderAgentTrace } = agentTrace;
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'unread' | 'agent' | 'team'>('all');
   const [draft, setDraft] = useState('');
-  const [loadingMessages, setLoadingMessages] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const inbox = useInboxData({ enabled: Boolean(user), selectedId, onError: setError });
+  const {
+    conversations, setConversations, messages,
+    activities: conversationActivities, agentState, setAgentState,
+    loadingMessages, loadingOlderMessages, historyRef, refreshConversations,
+    refreshMessages, loadOlderMessages, resetForConversation,
+  } = inbox;
+  const adminAssistant = useAdminAssistant({ userId: user?.id ?? null, onError: setError });
+  const {
+    messages: adminMessages,
+    draft: adminMessageDraft,
+    setDraft: setAdminMessageDraft,
+    busy: adminAssistantBusy,
+    proposal: adminProposal,
+    setProposal: setAdminProposal,
+    conversationId: adminConversationContextId,
+    setConversationId: setAdminConversationContextId,
+    send: sendAdminAssistantMessage,
+  } = adminAssistant;
+  const startNewAdminChat = () => adminAssistant.startNewChat(user?.id ?? null);
+  const agentConfiguration = useAgentConfiguration({ enabled: Boolean(user && ['agent', 'menu', 'settings'].includes(page)), onError: setError, onNotice: setNotice });
+  const {
+    configuration,
+    draft: configurationDraft,
+    setDraft: setConfigurationDraft,
+    history,
+    loading: loadingConfiguration,
+    saving: savingConfiguration,
+    restoringVersion,
+    dirty: configurationDirty,
+    load: loadConfiguration,
+    publish: publishConfiguration,
+    restore: restoreConfiguration,
+  } = agentConfiguration;
   const [contactEdit, setContactEdit] = useState<Conversation | null>(null);
   const [contactName, setContactName] = useState('');
   const [savingContact, setSavingContact] = useState(false);
-  const [orderView, setOrderView] = useState<OrderView>('pending');
-  const [orders, setOrders] = useState<CustomerOrder[]>([]);
-  const [loadingOrders, setLoadingOrders] = useState(false);
-  const [registeringOrder, setRegisteringOrder] = useState<string | null>(null);
-  const [configuration, setConfiguration] = useState<AgentConfiguration | null>(null);
-  const [configurationDraft, setConfigurationDraft] = useState<AgentConfiguration | null>(null);
   const [menuProductEditor, setMenuProductEditor] = useState<AgentMenuProduct | null>(null);
   const [customToolEditor, setCustomToolEditor] = useState<AgentCustomTool | null>(null);
   const [menuCategoryFilter, setMenuCategoryFilter] = useState('all');
@@ -132,28 +152,12 @@ export function DashboardShell() {
   const [agentTestDraft, setAgentTestDraft] = useState('');
   const [agentTestBusy, setAgentTestBusy] = useState(false);
   const [agentTestError, setAgentTestError] = useState('');
-  const [adminMessages, setAdminMessages] = useState<AdminAssistantMessage[]>([]);
-  const [adminMessageDraft, setAdminMessageDraft] = useState('');
-  const [adminAssistantBusy, setAdminAssistantBusy] = useState(false);
-  const [adminProposal, setAdminProposal] = useState<AgentConfigurationInput | null>(null);
-  const [adminConversationContextId, setAdminConversationContextId] = useState<string | null>(null);
   const [adminChatOpen, setAdminChatOpen] = useState(false);
   const [proposalReviewOpen, setProposalReviewOpen] = useState(false);
-  const adminChatOwner = useRef<string | null>(null);
-  const adminChatGeneration = useRef(0);
-  const skipAdminChatPersist = useRef(false);
-  const [history, setHistory] = useState<AgentConfigurationRevision[]>([]);
-  const [loadingConfiguration, setLoadingConfiguration] = useState(false);
-  const [savingConfiguration, setSavingConfiguration] = useState(false);
-  const [restoringVersion, setRestoringVersion] = useState<number | null>(null);
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
-  const lastReadWamid = useRef(new Map<string, string>());
-  const historyRef = useRef<HTMLDivElement>(null);
   const agentTestMessagesRef = useRef<HTMLDivElement>(null);
   const skipAgentTestPersist = useRef(false);
-  const stickToBottomRef = useRef(true);
-  const preserveScrollRef = useRef<{ height: number; top: number } | null>(null);
 
   useEffect(() => {
     if (!pages.includes(route.section as Page)) {
@@ -205,18 +209,6 @@ export function DashboardShell() {
 
   const selected = conversations.find((conversation) => conversation.id === selectedId) ?? null;
   const unreadCount = conversations.filter((conversation) => conversation.unread).length;
-  const configurationDirty = Boolean(configuration && configurationDraft && (
-    configuration.version !== configurationDraft.version ||
-    configuration.model !== configurationDraft.model ||
-    configuration.instructions !== configurationDraft.instructions ||
-    configuration.operationalRules !== configurationDraft.operationalRules ||
-    configuration.knowledge !== configurationDraft.knowledge ||
-    configuration.menuImageUrl !== configurationDraft.menuImageUrl ||
-    JSON.stringify(configuration.menuItems) !== JSON.stringify(configurationDraft.menuItems) ||
-    JSON.stringify(configuration.menuCategories) !== JSON.stringify(configurationDraft.menuCategories) ||
-    JSON.stringify(configuration.tools) !== JSON.stringify(configurationDraft.tools)
-    || JSON.stringify(configuration.customTools) !== JSON.stringify(configurationDraft.customTools)
-  ));
   const filteredConversations = useMemo(() => conversations.filter((conversation) => {
     const query = search.trim().toLocaleLowerCase();
     const matchesQuery = !query || `${conversation.displayName} ${conversation.peerPhone ?? ''} ${conversation.peerUserId ?? ''} ${messageText(conversation.latestMessage)}`.toLocaleLowerCase().includes(query);
@@ -224,118 +216,7 @@ export function DashboardShell() {
     return matchesQuery && matchesFilter;
   }), [conversations, filter, search]);
 
-  const refreshConversations = useCallback(async () => {
-    setConversations((await api.conversations()).items);
-  }, []);
-
-  const refreshPipeline = useCallback(async () => {
-    setLoadingPipeline(true);
-    try { const result = await api.pipeline(); setPipelineCards(result.items); setPipelineHasMore(result.hasMore); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo cargar el pipeline'); }
-    finally { setLoadingPipeline(false); }
-  }, []);
-
-  const refreshMessages = useCallback(async (id: string, spinner = false) => {
-    if (spinner) setLoadingMessages(true);
-    try {
-      const [pageResult, state, activities] = await Promise.all([api.messages(id), api.agent(id).catch(() => null), api.activities(id).catch(() => ({ items: [], nextCursor: null }))]);
-      const orderedMessages = pageResult.items.slice().reverse();
-      const history = historyRef.current;
-      if (spinner) stickToBottomRef.current = true;
-      else if (history) stickToBottomRef.current = history.scrollHeight - history.scrollTop - history.clientHeight < 100;
-      setMessages((current) => {
-        const latestIds = new Set(orderedMessages.map((message) => message.wamid));
-        return [...current.filter((message) => !latestIds.has(message.wamid)), ...orderedMessages];
-      });
-      setMessageCursor(pageResult.nextCursor);
-      setAgentState(state);
-      setConversationActivities(activities.items.slice().reverse());
-      const lastIncoming = pageResult.items.find((message) => message.origin === 'CUSTOMER');
-      if (lastIncoming && lastReadWamid.current.get(id) !== lastIncoming.wamid) {
-        void api.markRead(id, lastIncoming.wamid).then(() => {
-          lastReadWamid.current.set(id, lastIncoming.wamid);
-          return refreshConversations();
-        }).catch(() => undefined);
-      }
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'No se pudo cargar la conversación');
-    } finally { if (spinner) setLoadingMessages(false); }
-  }, [refreshConversations]);
-
-  const movePipeline = useCallback(async (id: string, stage: PipelineStage, reason: PipelineLostReason | null = null) => {
-    try {
-      await api.movePipeline(id, stage, reason);
-      await Promise.all([refreshPipeline(), refreshConversations()]);
-      if (selectedId === id) await refreshMessages(id);
-      setNotice(`Conversación movida a ${pipelineStages.find((item) => item.id === stage)?.label ?? stage}`);
-    } catch (error) { setError(error instanceof Error ? error.message : 'No se pudo mover la conversación'); }
-  }, [refreshPipeline, refreshConversations, refreshMessages, selectedId]);
-
-  const deletePipelineOpportunity = useCallback(async (item: PipelineCard) => {
-    if (!window.confirm(`¿Quitar a ${item.displayName} del pipeline? La conversación y sus mensajes se conservarán.`)) return;
-    try {
-      await api.deletePipeline(item.id);
-      await Promise.all([refreshPipeline(), refreshConversations()]);
-      setNotice('Oportunidad quitada del pipeline');
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo quitar del pipeline'); }
-  }, [refreshPipeline, refreshConversations]);
-
-  const loadOlderMessages = useCallback(async () => {
-    if (!selectedId || !messageCursor || loadingOlderMessages) return;
-    const history = historyRef.current;
-    if (history) preserveScrollRef.current = { height: history.scrollHeight, top: history.scrollTop };
-    setLoadingOlderMessages(true);
-    try {
-      const pageResult = await api.messages(selectedId, messageCursor);
-      setMessages((current) => {
-        const existing = new Set(current.map((message) => message.wamid));
-        const older = pageResult.items.slice().reverse().filter((message) => !existing.has(message.wamid));
-        return [...older, ...current];
-      });
-      setMessageCursor(pageResult.nextCursor);
-      stickToBottomRef.current = false;
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'No se pudo cargar el historial anterior');
-      preserveScrollRef.current = null;
-    } finally { setLoadingOlderMessages(false); }
-  }, [selectedId, messageCursor, loadingOlderMessages]);
-
-  const refreshAgentTrace = useCallback(async (id: string, initial = false) => {
-    if (initial) setAgentTraceLoading(true);
-    try {
-      const pageResult = await api.agentTrace(id);
-      if (selectedId !== id) return;
-      setAgentTraceEvents(pageResult.items);
-      setAgentTraceCursor(pageResult.nextCursor);
-      setAgentTraceError('');
-    } catch (reason) {
-      if (selectedId === id) setAgentTraceError(reason instanceof Error ? reason.message : 'No se pudo cargar la actividad del agente');
-    } finally {
-      if (initial && selectedId === id) setAgentTraceLoading(false);
-    }
-  }, [selectedId]);
-
-  const loadOlderAgentTrace = useCallback(async () => {
-    if (!selectedId || !agentTraceCursor || agentTraceLoading) return;
-    setAgentTraceLoading(true);
-    try {
-      const pageResult = await api.agentTrace(selectedId, agentTraceCursor);
-      setAgentTraceEvents((current) => [...pageResult.items, ...current]);
-      setAgentTraceCursor(pageResult.nextCursor);
-    } catch (reason) {
-      setAgentTraceError(reason instanceof Error ? reason.message : 'No se pudo cargar actividad anterior');
-    } finally { setAgentTraceLoading(false); }
-  }, [selectedId, agentTraceCursor, agentTraceLoading]);
-
-  useEffect(() => {
-    if (!agentTraceOpen || !selectedId) return;
-    setAgentTraceEvents([]);
-    setAgentTraceCursor(null);
-    setAgentTraceError('');
-    void refreshAgentTrace(selectedId, true);
-    const interval = window.setInterval(() => { void refreshAgentTrace(selectedId); }, 5000);
-    return () => window.clearInterval(interval);
-  }, [agentTraceOpen, selectedId, refreshAgentTrace]);
+  const pipeline = usePipeline({ selectedId, refreshConversations, refreshSelectedConversation: refreshMessages, onError: setError, onNotice: setNotice });
 
   useEffect(() => {
     void (async () => {
@@ -347,96 +228,20 @@ export function DashboardShell() {
   }, []);
 
   useEffect(() => {
-    if (!user) return;
-    let mounted = true;
-    const refresh = async () => {
-      try { await refreshConversations(); }
-      catch (reason) { if (mounted) setError(reason instanceof Error ? reason.message : 'No se pudo actualizar la bandeja'); }
-    };
-    void refresh();
-    const interval = window.setInterval(() => { void refresh(); }, 7000);
-    return () => { mounted = false; window.clearInterval(interval); };
-  }, [user, refreshConversations]);
-
-  useEffect(() => {
-    if (page !== 'inbox' || !selectedId || !user) return;
-    void refreshMessages(selectedId, true);
-    const interval = window.setInterval(() => { void refreshMessages(selectedId); }, 5000);
-    return () => window.clearInterval(interval);
-  }, [page, selectedId, user, refreshMessages]);
-
-  useLayoutEffect(() => {
-    const history = historyRef.current;
-    if (!history) return;
-    const previous = preserveScrollRef.current;
-    if (previous) {
-      history.scrollTop = previous.top + history.scrollHeight - previous.height;
-      preserveScrollRef.current = null;
-    } else if (stickToBottomRef.current) {
-      history.scrollTop = history.scrollHeight;
-      stickToBottomRef.current = false;
-    }
-  }, [messages, conversationActivities, selectedId]);
-
-  useEffect(() => {
     if (!notice && !error) return;
     const timeout = window.setTimeout(() => { setNotice(''); setError(''); }, 3200);
     return () => window.clearTimeout(timeout);
   }, [notice, error]);
 
-  const loadOrders = useCallback(async (view: OrderView) => {
-    setLoadingOrders(true);
-    try { setOrders((await api.orders(view)).items); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudieron cargar los pedidos'); }
-    finally { setLoadingOrders(false); }
-  }, []);
+  const orders = useOrders({ enabled: page === 'orders' && Boolean(user), onError: setError, onNotice: setNotice, onPipelineChanged: pipeline.refresh });
 
-  useEffect(() => { if (page === 'orders' && user) void loadOrders(orderView); }, [page, orderView, user, loadOrders]);
-  useEffect(() => { if (page === 'pipeline' && user) void refreshPipeline(); }, [page, user, refreshPipeline]);
+  useEffect(() => { if (page === 'pipeline' && user) void pipeline.refresh(); }, [page, user, pipeline.refresh]);
 
-  const loadConfiguration = useCallback(async () => {
-    setLoadingConfiguration(true);
-    try {
-      const result = await api.agentConfiguration();
-      setConfiguration(result.current);
-      setConfigurationDraft(result.current);
-      setHistory(result.history);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo cargar la configuración'); }
-    finally { setLoadingConfiguration(false); }
-  }, []);
-
-  useEffect(() => { if ((page === 'agent' || page === 'menu' || page === 'settings') && user) void loadConfiguration(); }, [page, user, loadConfiguration]);
-  useEffect(() => {
-    if (!user) { adminChatOwner.current = null; return; }
-    const storageKey = `crm-admin-assistant:${user.id}`;
-    skipAdminChatPersist.current = true;
-    try {
-      const saved = JSON.parse(window.localStorage.getItem(storageKey) ?? '{}') as { messages?: unknown; proposal?: unknown; conversationId?: unknown };
-      setAdminMessages(Array.isArray(saved.messages) ? saved.messages.filter((message): message is AdminAssistantMessage =>
-        typeof message === 'object' && message !== null &&
-        ((message as AdminAssistantMessage).role === 'user' || (message as AdminAssistantMessage).role === 'assistant') &&
-        typeof (message as AdminAssistantMessage).content === 'string') : []);
-      setAdminProposal(saved.proposal && typeof saved.proposal === 'object' ? saved.proposal as AgentConfigurationInput : null);
-      setAdminConversationContextId(typeof saved.conversationId === 'string' ? saved.conversationId : null);
-    } catch {
-      setAdminMessages([]);
-      setAdminProposal(null);
-      setAdminConversationContextId(null);
-    }
-    adminChatOwner.current = user.id;
-  }, [user]);
   useEffect(() => {
     if (!user || page !== 'settings') return;
     void api.agentTestMode().then(setAgentTestMode)
       .catch((reason) => setError(reason instanceof Error ? reason.message : 'No se pudo cargar el modo de prueba'));
   }, [page, user]);
-  useEffect(() => {
-    if (!user || adminChatOwner.current !== user.id) return;
-    if (skipAdminChatPersist.current) { skipAdminChatPersist.current = false; return; }
-    try {
-      window.localStorage.setItem(`crm-admin-assistant:${user.id}`, JSON.stringify({ messages: adminMessages, proposal: adminProposal, conversationId: adminConversationContextId }));
-    } catch { /* The chat remains available if browser storage is full or disabled. */ }
-  }, [adminMessages, adminProposal, adminConversationContextId, user]);
   useEffect(() => {
     if (!user) return;
     void api.openAiKeyStatus().then((status) => {
@@ -449,11 +254,8 @@ export function DashboardShell() {
     setPage('inbox');
     setSelectedId(conversation.id);
     setMobileChatOpen(true);
-    setMessages([]);
-    setMessageCursor(null);
+    resetForConversation();
     setImagePreviewUrl(null);
-    stickToBottomRef.current = true;
-    preserveScrollRef.current = null;
     setError('');
   }
 
@@ -516,39 +318,9 @@ export function DashboardShell() {
     finally { setSavingContact(false); }
   }
 
-  async function registerOrder(order: CustomerOrder) {
-    setRegisteringOrder(order.id);
-    try {
-      await api.registerOrder(order.id);
-      setNotice('Pedido movido a Registrados');
-      await Promise.all([loadOrders(orderView), refreshPipeline()]);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo actualizar el pedido'); }
-    finally { setRegisteringOrder(null); }
-  }
 
-  async function publishConfiguration(event?: FormEvent) {
-    event?.preventDefault();
-    if (!configuration || !configurationDraft || savingConfiguration) return;
-    setSavingConfiguration(true);
-    try {
-      const result = await api.publishAgentConfiguration(configuration.version, {
-        model: configurationDraft.model.trim(),
-        instructions: configurationDraft.instructions,
-        operationalRules: configurationDraft.operationalRules,
-        knowledge: configurationDraft.knowledge,
-        menuImageUrl: configurationDraft.menuImageUrl?.trim() || null,
-        menuItems: configurationDraft.menuItems,
-        menuCategories: configurationDraft.menuCategories,
-        tools: configurationDraft.tools,
-        customTools: configurationDraft.customTools,
-      });
-      setConfiguration(result.current);
-      setConfigurationDraft(result.current);
-      setHistory(result.history);
-      setNotice(`Configuración publicada · versión ${result.current.version}`);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo publicar la configuración'); }
-    finally { setSavingConfiguration(false); }
-  }
+
+
 
   async function sendAgentTestMessage(event: FormEvent) {
     event.preventDefault();
@@ -610,71 +382,18 @@ export function DashboardShell() {
     finally { setSavingAgentTestMode(false); }
   }
 
-  async function sendAdminAssistantMessage(event: FormEvent) {
-    event.preventDefault();
-    const content = adminMessageDraft.trim();
-    if (!content || adminAssistantBusy) return;
-    const nextMessages = [...adminMessages, { role: 'user' as const, content }];
-    const generation = adminChatGeneration.current;
-    setAdminMessages(nextMessages);
-    setAdminMessageDraft('');
-    setAdminAssistantBusy(true);
-    setAdminProposal(null);
-    try {
-      const result = await api.agentAssistant(nextMessages, adminConversationContextId);
-      if (generation !== adminChatGeneration.current) return;
-      const compactedMessages = result.summary
-        ? [
-            { role: 'assistant' as const, content: `Resumen del contexto anterior:\n\n${result.summary}` },
-            ...nextMessages.slice(-12),
-          ]
-        : nextMessages;
-      setAdminMessages([...compactedMessages, { role: 'assistant', content: result.reply }]);
-      setAdminProposal(result.configuration);
-    } catch (reason) {
-      if (generation !== adminChatGeneration.current) return;
-      setAdminMessages(nextMessages);
-      setError(reason instanceof Error ? reason.message : 'No se pudo consultar al asistente');
-    } finally { setAdminAssistantBusy(false); }
-  }
+
 
   async function applyAdminProposal() {
-    if (!configuration || !adminProposal || savingConfiguration) return;
-    setSavingConfiguration(true);
-    try {
-      const result = await api.publishAgentConfiguration(configuration.version, adminProposal);
-      setConfiguration(result.current);
-      setConfigurationDraft(result.current);
-      setHistory(result.history);
-      setAdminProposal(null);
-      setProposalReviewOpen(false);
-      setNotice(`Cambios aplicados · configuración v${result.current.version}`);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudieron aplicar los cambios'); }
-    finally { setSavingConfiguration(false); }
-  }
-
-  function startNewAdminChat() {
-    adminChatGeneration.current += 1;
-    setAdminMessages([]);
-    setAdminMessageDraft('');
+    if (!adminProposal || savingConfiguration) return;
+    const saved = await publishConfiguration(undefined, adminProposal);
+    if (!saved) return;
     setAdminProposal(null);
-    setAdminConversationContextId(null);
     setProposalReviewOpen(false);
-    if (user) window.localStorage.removeItem(`crm-admin-assistant:${user.id}`);
   }
 
-  async function restoreConfiguration(revision: AgentConfigurationRevision) {
-    if (!configuration || restoringVersion !== null) return;
-    setRestoringVersion(revision.version);
-    try {
-      const result = await api.restoreAgentConfiguration(revision.version, configuration.version);
-      setConfiguration(result.current);
-      setConfigurationDraft(result.current);
-      setHistory(result.history);
-      setNotice(`Se restauró la versión ${revision.version} como versión ${result.current.version}`);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo restaurar la versión'); }
-    finally { setRestoringVersion(null); }
-  }
+
+
 
   function saveMenuProduct(productDraft: AgentMenuProduct, originalCode: string) {
     if (!configurationDraft || !productDraft.name.trim() || !productDraft.category || !Number.isSafeInteger(productDraft.price) || productDraft.price < 0 || productDraft.price > 1_000_000) {
@@ -868,9 +587,9 @@ export function DashboardShell() {
 
     {page === 'contacts' && <ContactsPage conversations={conversations} items={filteredConversations} search={search} onSearch={setSearch} onEdit={beginContactEdit} onToggleAgent={(conversation) => void toggleContactAgent(conversation)} />}
 
-    {page === 'pipeline' && <PipelineBoard items={pipelineCards} loading={loadingPipeline} hasMore={pipelineHasMore} onOpen={openConversation} onMove={(id, stage) => void movePipeline(id, stage)} onLose={setLostTarget} onDelete={(item) => void deletePipelineOpportunity(item)} />}
+    {page === 'pipeline' && <PipelineBoard items={pipeline.items} loading={pipeline.loading} hasMore={pipeline.hasMore} onOpen={openConversation} onMove={(id, stage) => void pipeline.move(id, stage)} onLose={setLostTarget} onDelete={(item) => void pipeline.remove(item)} />}
 
-    {page === 'orders' && <OrdersPage view={orderView} orders={orders} loading={loadingOrders} registeringId={registeringOrder} onChangeView={setOrderView} onRegister={(order) => void registerOrder(order)} />}
+    {page === 'orders' && <OrdersPage view={orders.view} orders={orders.orders} loading={orders.loading} registeringId={orders.registeringId} onChangeView={orders.setView} onRegister={(order) => void orders.registerOrder(order)} />}
 
     {page === 'menu' && <section className="page-workspace menu-page">
       <header className="page-heading"><div><span className="eyebrow">CATÁLOGO DEL NEGOCIO</span><h1>Productos</h1><p>Organiza productos, precios y categorías para el agente y los pedidos.</p></div>{configuration && <div className="version-badge"><span>PUBLICADO</span><b>v{configuration.version}</b></div>}</header>
@@ -924,7 +643,7 @@ export function DashboardShell() {
     {agentTraceOpen && selected && <div className="agent-trace-backdrop" onClick={() => setAgentTraceOpen(false)}><aside className="agent-trace-panel" role="dialog" aria-modal="true" aria-labelledby="agent-trace-title" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">REGISTRO INTERNO · {selected.displayName}</span><h2 id="agent-trace-title">Actividad del agente</h2><p>Herramientas, resultados y errores por mensaje. No guarda el contenido completo del chat.</p></div><button className="icon-button" onClick={() => setAgentTraceOpen(false)} aria-label="Cerrar actividad"><X size={18} /></button></header><div className="agent-trace-toolbar"><span><Activity size={14} />{agentTraceEvents.length} eventos recientes</span><button className={agentTraceErrorsOnly ? 'active' : ''} onClick={() => setAgentTraceErrorsOnly((current) => !current)}>{agentTraceErrorsOnly ? 'Ver todos' : 'Solo errores'}</button></div>{agentTraceError && <div className="agent-trace-error">{agentTraceError}</div>}<div className="agent-trace-list">{agentTraceCursor && <button className="agent-trace-older" disabled={agentTraceLoading} onClick={() => void loadOlderAgentTrace()}>{agentTraceLoading ? 'Cargando…' : 'Cargar actividad anterior'}</button>}{agentTraceLoading && agentTraceEvents.length === 0 ? <div className="agent-trace-empty">Cargando actividad…</div> : agentTraceEvents.filter((item) => !agentTraceErrorsOnly || item.level === 'ERROR' || item.level === 'WARNING').map((item) => <article className={`agent-trace-event ${item.level.toLowerCase()}`} key={item.id}><div className="agent-trace-marker"><i /></div><div className="agent-trace-content"><div className="agent-trace-event-head"><b>{item.summary}</b><time>{new Date(item.createdAt).toLocaleString('es-GT', { dateStyle: 'short', timeStyle: 'medium' })}</time></div><span className="agent-trace-meta">{item.event}{item.jobId ? ` · mensaje ${item.jobId}` : ''}</span>{item.details && <details><summary>Ver detalles</summary><pre>{JSON.stringify(item.details, null, 2)}</pre></details>}</div></article>)}{agentTraceEvents.length === 0 && !agentTraceLoading && !agentTraceError && <div className="agent-trace-empty">Aún no hay eventos del agente en esta conversación.</div>}</div><footer><button className="secondary-button" onClick={() => selectedId && void refreshAgentTrace(selectedId, true)} disabled={agentTraceLoading}>Actualizar actividad</button></footer></aside></div>}
     {proposalReviewOpen && adminProposal && configuration && <div className="modal-backdrop proposal-review-backdrop" onClick={() => setProposalReviewOpen(false)}><section className="proposal-review-dialog" role="dialog" aria-modal="true" aria-labelledby="proposal-review-title" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">REVISIÓN DE CAMBIOS</span><h2 id="proposal-review-title">Propuesta del asistente</h2><p>Revisa lo que cambiará en la versión {configuration.version + 1} antes de publicarla.</p></div><button className="icon-button" onClick={() => setProposalReviewOpen(false)} aria-label="Cerrar"><X size={18} /></button></header><div className="proposal-change-list">{configurationProposalChanges(configuration, adminProposal).map((change, index) => <article className="proposal-change" key={`${change.label}-${index}`}><b>{change.label}</b><div><span>Actual</span><pre>{change.before}</pre></div><div><span>Propuesto</span><pre>{change.after}</pre></div></article>)}{configurationProposalChanges(configuration, adminProposal).length === 0 && <p>No hay cambios para publicar.</p>}</div><footer><button type="button" className="secondary-button" onClick={() => setProposalReviewOpen(false)}>Seguir editando</button><button type="button" className="secondary-button" onClick={() => { setAdminProposal(null); setProposalReviewOpen(false); }}>Descartar propuesta</button><button type="button" className="primary-button" disabled={savingConfiguration || configurationProposalChanges(configuration, adminProposal).length === 0} onClick={() => void applyAdminProposal()}>{savingConfiguration ? 'Publicando…' : 'Aprobar y publicar'}<Check size={15} /></button></footer></section></div>}
     {contactEdit && <div className="modal-backdrop" onClick={() => setContactEdit(null)}><section className="contact-modal" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">CONTACTO</span><h2>Editar nombre</h2></div><button className="icon-button" onClick={() => setContactEdit(null)} aria-label="Cerrar"><X size={18} /></button></header><p>El nombre personalizado será visible para todos los administradores.</p><form onSubmit={(event) => void saveContact(event)}><label className="field-label">Nombre visible<input autoFocus maxLength={160} value={contactName} onChange={(event) => setContactName(event.target.value)} placeholder={contactEdit.metaName || contactEdit.peerPhone || 'Nombre del contacto'} /></label><small>{contactEdit.metaName ? `Nombre de WhatsApp: ${contactEdit.metaName}` : 'No hay nombre de perfil de WhatsApp.'} Vacía el campo para volver al nombre o número original.</small><footer><button type="button" className="secondary-button" onClick={() => setContactEdit(null)}>Cancelar</button><button className="primary-button" disabled={savingContact}>{savingContact ? 'Guardando…' : 'Guardar nombre'}</button></footer></form></section></div>}
-    {lostTarget && <div className="modal-backdrop" onClick={() => setLostTarget(null)}><section className="contact-modal pipeline-lost-dialog" role="dialog" aria-modal="true" aria-labelledby="pipeline-lost-title" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">PIPELINE</span><h2 id="pipeline-lost-title">Marcar como perdido</h2></div><button className="icon-button" onClick={() => setLostTarget(null)} aria-label="Cerrar"><X size={18}/></button></header><p>El motivo se guardará como nota interna para el equipo.</p><label className="field-label">Motivo<select value={lostReason} onChange={(event) => setLostReason(event.target.value as PipelineLostReason)}>{pipelineLostReasons.map((reason) => <option key={reason.id} value={reason.id}>{reason.label}</option>)}</select></label><footer><button className="secondary-button" onClick={() => setLostTarget(null)}>Cancelar</button><button className="primary-button" onClick={() => { void movePipeline(lostTarget.id, 'LOST', lostReason); setLostTarget(null); }}>Confirmar</button></footer></section></div>}
+    {lostTarget && <div className="modal-backdrop" onClick={() => setLostTarget(null)}><section className="contact-modal pipeline-lost-dialog" role="dialog" aria-modal="true" aria-labelledby="pipeline-lost-title" onClick={(event) => event.stopPropagation()}><header><div><span className="eyebrow">PIPELINE</span><h2 id="pipeline-lost-title">Marcar como perdido</h2></div><button className="icon-button" onClick={() => setLostTarget(null)} aria-label="Cerrar"><X size={18}/></button></header><p>El motivo se guardará como nota interna para el equipo.</p><label className="field-label">Motivo<select value={lostReason} onChange={(event) => setLostReason(event.target.value as PipelineLostReason)}>{pipelineLostReasons.map((reason) => <option key={reason.id} value={reason.id}>{reason.label}</option>)}</select></label><footer><button className="secondary-button" onClick={() => setLostTarget(null)}>Cancelar</button><button className="primary-button" onClick={() => { void pipeline.move(lostTarget.id, 'LOST', lostReason); setLostTarget(null); }}>Confirmar</button></footer></section></div>}
     {imagePreviewUrl && <div className="image-dialog-backdrop" onClick={() => setImagePreviewUrl(null)}><section className="image-dialog" role="dialog" aria-modal="true" aria-label="Vista previa de imagen" onClick={(event) => event.stopPropagation()}><button type="button" className="image-dialog-close" onClick={() => setImagePreviewUrl(null)} aria-label="Cerrar imagen"><X size={20} /></button><img src={imagePreviewUrl} alt="Imagen del mensaje ampliada" /></section></div>}
 
     {(notice || error) && <div className={`toast ${error ? 'error' : ''}`} role="status"><span>{error || notice}</span><button onClick={() => { setError(''); setNotice(''); }} aria-label="Cerrar"><X size={15} /></button></div>}
