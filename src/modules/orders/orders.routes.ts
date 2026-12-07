@@ -3,6 +3,7 @@ import type { PrismaClient } from '../../generated/prisma/client.ts';
 import type { createStaffAuthService } from '../auth/staff-auth.ts';
 import { createConversationPipelineService } from '../conversations/conversation-pipeline.ts';
 import { resolveConversationIdentity } from '../conversations/conversation-scope.ts';
+import { attributeRegisteredOrder } from '../campaigns/campaign-attribution.ts';
 
 export interface OrdersRoutesOptions {
   db: PrismaClient;
@@ -90,7 +91,7 @@ export const ordersRoutes: FastifyPluginAsync<OrdersRoutesOptions> = async (app,
       if (id > 9_223_372_036_854_775_807n) return reply.code(400).send({ message: 'Pedido inválido' });
       const existing = await db.customerOrder.findUnique({
         where: { id },
-        select: { registeredAt: true, reference: true, accountId: true, phoneNumberId: true, peerPhone: true, peerUserId: true },
+        select: { registeredAt: true, reference: true, total: true, createdAt: true, threadKey: true, accountId: true, phoneNumberId: true, peerPhone: true, peerUserId: true },
       });
       if (!existing) return reply.code(404).send({ message: 'Pedido no encontrado' });
       const order = await db.customerOrder.update({
@@ -98,6 +99,15 @@ export const ordersRoutes: FastifyPluginAsync<OrdersRoutesOptions> = async (app,
         data: { registeredAt: existing.registeredAt ?? new Date() },
         select: orderSelect,
       });
+      if (!existing.registeredAt) {
+        await attributeRegisteredOrder(db, {
+          orderId: id,
+          threadKey: existing.threadKey,
+          revenue: existing.total,
+          conversionAt: order.registeredAt ?? new Date(),
+          orderReference: existing.reference,
+        });
+      }
       const identity = resolveConversationIdentity(existing);
       if (identity) await pipeline.move(identity, { stage: 'WON', actor: 'STAFF' });
       return serializeOrder(order);

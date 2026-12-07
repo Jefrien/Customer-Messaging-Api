@@ -22,6 +22,8 @@ const {
   CONVERSATIONS_API_TOKEN: conversationsToken,
   META_ACCESS_TOKEN: metaAccessToken,
   META_CATALOG_ID: metaCatalogId,
+  META_WABA_ID: metaWabaId,
+  META_PHONE_NUMBER_ID: metaPhoneNumberId,
   AGENT_PAYMENT_ACCOUNT_1_NAME: paymentAccount1Name,
   AGENT_PAYMENT_ACCOUNT_1_NUMBER: paymentAccount1Number,
   AGENT_PAYMENT_ACCOUNT_1_HOLDER: paymentAccount1Holder,
@@ -104,7 +106,7 @@ const app = buildApp({
   handleEvent: handleWebhookEvent,
 }, true, { reader, contacts, media, token: conversationsToken, auth: staffAuth, send, markRead, agentControl, db },
 allowedOrigins.split(',').map((origin) => origin.trim()).filter(Boolean),
-{ db, auth: staffAuth, devices: pushDevices, agentConfiguration, productMediaDirectory, productMediaPublicBaseUrl, metaAccessToken, metaCatalogId, paymentDetails });
+{ db, auth: staffAuth, devices: pushDevices, agentConfiguration, productMediaDirectory, productMediaPublicBaseUrl, metaAccessToken, metaCatalogId, metaWabaId, metaPhoneNumberId, paymentDetails });
 
 app.addHook('onClose', async () => { await db.$disconnect(); });
 

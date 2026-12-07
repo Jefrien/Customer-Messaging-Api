@@ -21,6 +21,8 @@ import { runPushNotificationWorker } from './modules/notifications/push-notifica
 import { createAgentConfigurationStore, defaultAgentKnowledge, defaultAgentOperationalRules, defaultAgentToolSettings } from './modules/agent/agent-configuration.ts';
 import { defaultAgentMenu, defaultAgentMenuCategories } from './modules/agent/agent-menu.ts';
 import { defaultAgentCustomTools } from './modules/agent/agent-tools.ts';
+import { runCampaignWorker } from './modules/campaigns/campaign-worker.ts';
+import { createMetaTemplateSender } from './modules/campaigns/meta-campaigns.ts';
 
 function traceJobEvent(jobId: string, event: Parameters<typeof enqueueAgentTraceEvent>[3]) {
   if (!/^\d+$/.test(jobId)) return;
@@ -40,6 +42,8 @@ const {
   REDIS_URL: redisUrl,
   META_ACCESS_TOKEN: metaAccessToken,
   META_CATALOG_ID: metaCatalogId,
+  META_WABA_ID: metaWabaId,
+  META_PHONE_NUMBER_ID: metaPhoneNumberId,
   OPENAI_API_KEY: openAiApiKey,
   AGENT_ENABLED: agentEnabled = 'false',
   AGENT_MODEL: agentModel = 'gpt-6-luna',
@@ -143,6 +147,10 @@ try {
         });
       })
     : undefined;
+  const campaignTask = metaAccessToken && metaWabaId && metaPhoneNumberId
+    ? runCampaignWorker({ db, send: createMetaTemplateSender(metaAccessToken), accessToken: metaAccessToken, wabaId: metaWabaId, phoneNumberId: metaPhoneNumberId, signal: shutdown.signal, logger: console })
+    : undefined;
+  if (!campaignTask) console.info('Campaign worker idle; configure META_ACCESS_TOKEN, META_WABA_ID, and META_PHONE_NUMBER_ID to enable campaigns');
   let agentTask: Promise<void> | undefined;
   if (agentEnabled === 'true') {
     console.info('Agent worker started', {
@@ -235,10 +243,10 @@ try {
   } else {
     console.info('Agent worker idle; queued messages will wait until AGENT_ENABLED=true');
   }
-  if (!pushTask && !agentTask) {
+  if (!pushTask && !agentTask && !campaignTask) {
     await new Promise<void>((resolve) => shutdown.signal.addEventListener('abort', () => resolve(), { once: true }));
   } else {
-    await Promise.all([agentTask, pushTask].filter((task): task is Promise<void> => Boolean(task)));
+    await Promise.all([agentTask, pushTask, campaignTask].filter((task): task is Promise<void> => Boolean(task)));
   }
 } finally {
   await db.$disconnect();

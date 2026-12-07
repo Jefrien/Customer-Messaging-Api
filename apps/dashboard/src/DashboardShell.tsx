@@ -71,6 +71,13 @@ const PipelineBoard = lazy(
     })),
 ) as typeof PipelineBoardType
 
+const CampaignsPage = lazy(
+  async () =>
+    await import('./pages/CampaignsPage').then((module) => ({
+      default: module.CampaignsPage,
+    })),
+)
+
 type Page = DashboardSection
 
 export function DashboardShell() {
@@ -85,6 +92,7 @@ export function DashboardShell() {
     'contacts',
     'orders',
     'pipeline',
+    'campaigns',
     'menu',
     'agent',
     'settings',
@@ -997,6 +1005,14 @@ export function DashboardShell() {
           onLose={setLostTarget}
           onDelete={(item) => void pipeline.remove(item)}
         />
+      )}
+
+      {page === 'campaigns' && (
+        <Suspense
+          fallback={<div className="page-loading">Cargando campañas…</div>}
+        >
+          <CampaignsPage />
+        </Suspense>
       )}
 
       {page === 'orders' && (

@@ -3,6 +3,8 @@ import { Prisma } from '../../generated/prisma/client.ts';
 import type { PrismaClient } from '../../generated/prisma/client.ts';
 import { readAgentControl, recordOperatorTakeover } from '../agent/conversation-agent-control.ts';
 import { conversationKey, lockConversation, resolveConversationIdentity } from './conversation-scope.ts';
+import { customerRequestedMarketingOptOut } from '../campaigns/campaign-opt-out.ts';
+import { recordCampaignDeliveryStatus, recordCampaignReply } from '../campaigns/campaign-attribution.ts';
 import type { HandleConversationEvent } from './conversation-event.ts';
 
 interface MessageQueueOptions {
@@ -38,6 +40,12 @@ export function createMessageRepository(db: PrismaClient, queues?: MessageQueueO
                 });
               }
               const control = incoming ? await readAgentControl(tx, threadKey) : null;
+              if (incoming && customerRequestedMarketingOptOut(data.payload)) {
+                await tx.whatsAppMarketingConsent.updateMany({
+                  where: { threadKey, optedIn: true },
+                  data: { optedIn: false, source: 'Solicitud de baja recibida por WhatsApp', updatedBy: 'SYSTEM' },
+                });
+              }
               const queueAgent = Boolean(queues?.agentEnabled && incoming && !control?.pausedAt && !control?.permanentlyDisabledAt);
               const queuePush = Boolean(queues?.notificationsEnabled && incoming);
               const { receivedAt } = await tx.whatsAppMessage.create({
@@ -50,6 +58,7 @@ export function createMessageRepository(db: PrismaClient, queues?: MessageQueueO
                 },
                 select: { receivedAt: true },
               });
+              if (incoming) await recordCampaignReply(tx, threadKey, wamid, receivedAt);
               if (queueAgent) {
                 const debounceMicroseconds = Math.max(0, queues?.agentMessageDebounceMs ?? 10_000) * 1_000;
                 await tx.$executeRaw`
@@ -77,6 +86,7 @@ export function createMessageRepository(db: PrismaClient, queues?: MessageQueueO
             .update(JSON.stringify([data.accountId, data.phoneNumberId, wamid, data.status, occurredAt]))
             .digest('hex');
           await db.whatsAppMessageStatus.create({ data: { ...data, wamid, occurredAt, eventKey } });
+          await recordCampaignDeliveryStatus(db, { wamid, status: data.status, occurredAt });
           break;
         }
         case 'change': {

@@ -5,6 +5,7 @@ import {
   Columns3,
   Inbox,
   LogOut,
+  Megaphone,
   Package,
   Settings2,
   Users,
@@ -19,6 +20,7 @@ export type DashboardSection =
   | 'contacts'
   | 'orders'
   | 'pipeline'
+  | 'campaigns'
   | 'menu'
   | 'agent'
   | 'settings'
@@ -45,6 +47,7 @@ const navigationItems: NavigationItem[] = [
   { key: 'contacts', label: 'Contactos', icon: Users },
   { key: 'orders', label: 'Pedidos', icon: ClipboardList },
   { key: 'pipeline', label: 'Pipeline', icon: Columns3 },
+  { key: 'campaigns', label: 'Campañas', icon: Megaphone },
   { key: 'menu', label: 'Productos', icon: Package },
   { key: 'agent', label: 'Agente', icon: WandSparkles },
   { key: 'settings', label: 'Ajustes', icon: Settings2 },

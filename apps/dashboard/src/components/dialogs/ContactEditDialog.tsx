@@ -1,6 +1,7 @@
 import type { FormEvent } from 'react'
+import { useEffect, useState } from 'react'
 import { X } from 'lucide-react'
-import type { Conversation } from '../../lib/api'
+import { api, type Conversation, type MarketingConsent } from '../../lib/api'
 
 interface ContactEditDialogProps {
   conversation: Conversation
@@ -73,7 +74,108 @@ export function ContactEditDialog({
             </button>
           </footer>
         </form>
+        <MarketingConsentControl threadKey={conversation.id} />
       </section>
     </div>
+  )
+}
+
+function MarketingConsentControl({ threadKey }: { threadKey: string }) {
+  const [consent, setConsent] = useState<MarketingConsent | null>(null)
+  const [source, setSource] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    void api
+      .marketingConsent(threadKey)
+      .then((result) => {
+        if (!active) return
+        setConsent(result)
+        setSource(result.source ?? '')
+      })
+      .catch(() => {
+        if (active) setError('No se pudo cargar el consentimiento.')
+      })
+    return () => {
+      active = false
+    }
+  }, [threadKey])
+
+  async function saveConsent(optedIn: boolean) {
+    if (optedIn && !source.trim()) {
+      setError(
+        'Indica dónde confirmó el cliente que acepta recibir promociones.',
+      )
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      setConsent(
+        await api.setMarketingConsent(threadKey, optedIn, source.trim()),
+      )
+    } catch (reason) {
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : 'No se pudo guardar el consentimiento.',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section
+      className="settings-section"
+      aria-label="Consentimiento de marketing"
+    >
+      <div className="settings-section-title">
+        <div>
+          <span className="eyebrow">CAMPAÑAS</span>
+          <h3>Permiso para promociones</h3>
+        </div>
+      </div>
+      <p>
+        Incluye a este contacto en campañas solo si aceptó recibir promociones
+        por WhatsApp.
+      </p>
+      <label className="field-label">
+        Fuente del permiso
+        <input
+          value={source}
+          maxLength={240}
+          onChange={(event) => setSource(event.target.value)}
+          placeholder="Ej. formulario de registro en tienda"
+        />
+      </label>
+      <div className="contact-consent-actions">
+        <span>
+          {consent?.optedIn ? 'Puede recibir campañas' : 'Excluido de campañas'}
+        </span>
+        {consent?.optedIn ? (
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={busy}
+            onClick={() => void saveConsent(false)}
+          >
+            {busy ? 'Guardando…' : 'Retirar permiso'}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="primary-button"
+            disabled={busy}
+            onClick={() => void saveConsent(true)}
+          >
+            {busy ? 'Guardando…' : 'Registrar permiso'}
+          </button>
+        )}
+      </div>
+      {error && <small role="alert">{error}</small>}
+    </section>
   )
 }

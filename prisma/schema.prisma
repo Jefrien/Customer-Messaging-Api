@@ -37,6 +37,9 @@ model WhatsAppMessage {
   @@unique([accountId, phoneNumberId, wamid], map: "wa_message_identity")
   @@index([accountId, phoneNumberId, peerUserId, sentAt], map: "wa_message_peer")
   @@index([accountId, phoneNumberId, peerPhone, sentAt], map: "wa_message_phone")
+  @@index([origin, receivedAt], map: "wa_message_origin_received")
+  @@index([phoneNumberId, origin, sentAt], map: "wa_message_phone_origin_sent")
+  @@index([origin, sentAt], map: "wa_message_origin_sent")
 }
 
 model WhatsAppContact {
@@ -49,9 +52,140 @@ model WhatsAppContact {
   customName    String?  @db.VarChar(160)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
+  marketingConsent WhatsAppMarketingConsent?
 
   @@index([accountId, phoneNumberId, peerPhone], map: "wa_contact_phone")
   @@index([accountId, phoneNumberId, peerUserId], map: "wa_contact_user")
+}
+
+model WhatsAppMarketingConsent {
+  threadKey     String   @id @db.Char(64)
+  contact       WhatsAppContact @relation(fields: [threadKey], references: [threadKey], onDelete: Cascade)
+  optedIn       Boolean  @default(false)
+  source        String?  @db.VarChar(240)
+  updatedBy     String   @db.VarChar(254)
+  updatedAt     DateTime @updatedAt
+
+  @@index([optedIn, updatedAt], map: "wa_marketing_consent_opted_in")
+}
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  RUNNING
+  PAUSED
+  COMPLETED
+  CANCELLED
+}
+
+enum CampaignRecipientStatus {
+  READY
+  SENDING
+  SENT
+  FAILED
+  SUPPRESSED
+}
+
+model CustomerSegment {
+  id          String   @id @default(uuid()) @db.Char(36)
+  name        String   @db.VarChar(120)
+  description String?  @db.VarChar(500)
+  criteria    Json
+  createdBy   String   @db.VarChar(254)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  campaigns   WhatsAppCampaign[]
+
+  @@index([updatedAt], map: "customer_segment_updated")
+}
+
+model WhatsAppTemplate {
+  id          String   @id @db.VarChar(100)
+  name        String   @db.VarChar(255)
+  language    String   @db.VarChar(32)
+  category    String   @db.VarChar(32)
+  status      String   @db.VarChar(32)
+  quality     String?  @db.VarChar(32)
+  components  Json
+  syncedAt    DateTime @default(now())
+  campaigns   WhatsAppCampaign[]
+
+  @@index([status, category], map: "wa_template_status_category")
+}
+
+model WhatsAppCampaign {
+  id                String   @id @default(uuid()) @db.Char(36)
+  name              String   @db.VarChar(160)
+  templateId        String   @db.VarChar(100)
+  template          WhatsAppTemplate @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  segmentId         String   @db.Char(36)
+  segment            CustomerSegment @relation(fields: [segmentId], references: [id], onDelete: Restrict)
+  status            CampaignStatus @default(DRAFT)
+  variables         Json
+  scheduledAt       DateTime?
+  startedAt         DateTime?
+  completedAt       DateTime?
+  lastSentAt        DateTime?
+  sentCount         Int      @default(0)
+  failedCount       Int      @default(0)
+  deliveredCount    Int      @default(0)
+  respondedCount    Int      @default(0)
+  convertedCount    Int      @default(0)
+  attributedRevenue Int      @default(0)
+  costPerMessageCents Int    @default(0)
+  createdBy         String   @db.VarChar(254)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  recipients        WhatsAppCampaignRecipient[]
+
+  @@index([status, scheduledAt], map: "wa_campaign_due")
+  @@index([segmentId, createdAt], map: "wa_campaign_segment")
+}
+
+model WhatsAppCampaignRecipient {
+  id          BigInt   @id @default(autoincrement())
+  campaignId  String   @db.Char(36)
+  campaign    WhatsAppCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  threadKey   String   @db.Char(64)
+  phoneNumberId String @db.VarChar(64)
+  peerPhone   String?  @db.VarChar(32)
+  peerUserId  String?  @db.VarChar(128)
+  status      CampaignRecipientStatus @default(READY)
+  attempts    Int      @default(0)
+  leaseToken  String?  @db.Char(36)
+  providerWamid String? @db.VarChar(512)
+  providerCode Int?
+  error       String?  @db.VarChar(500)
+  sentAt      DateTime?
+  deliveryStatus String? @db.VarChar(32)
+  deliveredAt DateTime?
+  respondedAt DateTime?
+  attributedRevenue Int @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  attributions CampaignOrderAttribution[]
+
+  @@unique([campaignId, threadKey], map: "wa_campaign_recipient_unique")
+  @@index([campaignId, status, id], map: "wa_campaign_recipient_ready")
+  @@index([threadKey, status, sentAt], map: "wa_campaign_recipient_thread")
+}
+
+model CampaignOrderAttribution {
+  id                  BigInt @id @default(autoincrement())
+  campaignRecipientId BigInt
+  recipient           WhatsAppCampaignRecipient @relation(fields: [campaignRecipientId], references: [id], onDelete: Cascade)
+  orderId             BigInt @unique
+  order               CustomerOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  revenue             Int
+  createdAt           DateTime @default(now())
+
+  @@index([campaignRecipientId, createdAt], map: "campaign_order_recipient")
+}
+
+model WhatsAppCampaignThrottle {
+  id          String   @id @default("primary") @db.VarChar(32)
+  nextSendAt  DateTime?
+  updatedAt   DateTime @updatedAt
 }
 
 model ConversationReadState {
@@ -276,6 +410,7 @@ model CustomerOrder {
   registeredAt    DateTime?
   createdAt       DateTime                   @default(now())
   items           CustomerOrderItem[]
+  campaignAttribution CampaignOrderAttribution?
 
   @@index([threadKey, createdAt], map: "customer_order_thread")
   @@index([status, requestedAt], map: "customer_order_status_date")
