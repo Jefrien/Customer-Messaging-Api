@@ -15,6 +15,7 @@ function createDatabaseStub() {
       return 1;
     },
     agentThread: { findUnique: async () => null },
+    whatsAppCampaignRecipient: { findFirst: async () => null },
     whatsAppMessage: {
       create: async (args: { data: Record<string, unknown> }) => {
         savedMessages.push(args.data);
