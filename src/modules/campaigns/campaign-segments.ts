@@ -15,6 +15,45 @@ export interface SegmentContact {
   displayName: string;
 }
 
+export function isManualSegment(criteria: unknown): boolean {
+  return typeof criteria === 'object' && criteria !== null && !Array.isArray(criteria) &&
+    (criteria as Record<string, unknown>).mode === 'MANUAL';
+}
+
+export async function findSegmentContactsForSegment(
+  db: PrismaClient,
+  segment: { id: string; criteria: unknown },
+  phoneNumberId?: string,
+): Promise<SegmentContact[]> {
+  if (!isManualSegment(segment.criteria)) {
+    const criteria = parseSegmentCriteria(segment.criteria);
+    return criteria ? findSegmentContacts(db, criteria, phoneNumberId) : [];
+  }
+
+  const contacts = await db.$queryRaw<Array<{
+    threadKey: string; accountId: string; phoneNumberId: string; peerPhone: string | null;
+    peerUserId: string | null; metaName: string | null; customName: string | null;
+  }>>`
+    SELECT c.threadKey, c.accountId, c.phoneNumberId, c.peerPhone, c.peerUserId, c.metaName, c.customName
+    FROM CustomerSegmentMember member
+    INNER JOIN WhatsAppContact c ON c.threadKey = member.threadKey
+    INNER JOIN WhatsAppMarketingConsent consent ON consent.threadKey = c.threadKey AND consent.optedIn = TRUE
+    WHERE member.segmentId = ${segment.id}
+      AND (${phoneNumberId ?? null} IS NULL OR c.phoneNumberId = ${phoneNumberId ?? null})
+    ORDER BY member.addedAt ASC
+    LIMIT 10000
+  `;
+
+  return contacts.map((contact) => ({
+    threadKey: contact.threadKey,
+    accountId: contact.accountId,
+    phoneNumberId: contact.phoneNumberId,
+    peerPhone: contact.peerPhone,
+    peerUserId: contact.peerUserId,
+    displayName: contact.customName ?? contact.metaName ?? contact.peerPhone ?? contact.peerUserId ?? 'Contacto',
+  }));
+}
+
 export function parseSegmentCriteria(value: unknown): SegmentCriteria | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
   const row = value as Record<string, unknown>;

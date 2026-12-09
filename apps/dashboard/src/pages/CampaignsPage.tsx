@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { CalendarClock, RefreshCw, UsersRound } from 'lucide-react'
+import { CalendarClock, RefreshCw, Trash2, UsersRound } from 'lucide-react'
 import {
   api,
   type CampaignSegment,
   type CampaignCapacity,
+  type CampaignSegmentContact,
   type MetaMessageTemplate,
   type WhatsAppCampaign,
 } from '../lib/api'
@@ -99,9 +100,18 @@ export function CampaignsPage() {
   const [campaigns, setCampaigns] = useState<WhatsAppCampaign[]>([])
   const [capacity, setCapacity] = useState<CampaignCapacity | null>(null)
   const [terms, setTerms] = useState('')
+  const [listMode, setListMode] = useState<'DYNAMIC' | 'MANUAL'>('DYNAMIC')
   const [segmentDescription, setSegmentDescription] = useState('')
   const [match, setMatch] = useState<'ANY' | 'ALL'>('ANY')
   const [segmentName, setSegmentName] = useState('')
+  const [manualName, setManualName] = useState('')
+  const [manualContactName, setManualContactName] = useState('')
+  const [manualPhone, setManualPhone] = useState('')
+  const [manualOptedIn, setManualOptedIn] = useState(false)
+  const [manualConsentSource, setManualConsentSource] = useState('')
+  const [manualMembers, setManualMembers] = useState<CampaignSegmentContact[]>(
+    [],
+  )
   const [periodDays, setPeriodDays] = useState(90)
   const [preview, setPreview] = useState<{
     count: number
@@ -112,6 +122,9 @@ export function CampaignsPage() {
     }>
   } | null>(null)
   const [selectedSegment, setSelectedSegment] = useState('')
+  const selectedManualSegment = segments.find(
+    (segment) => segment.id === selectedSegment && segment.mode === 'MANUAL',
+  )
   const [selectedTemplate, setSelectedTemplate] = useState('')
   const [campaignName, setCampaignName] = useState('')
   const [variables, setVariables] = useState('')
@@ -201,6 +214,23 @@ export function CampaignsPage() {
     )
   }, [])
 
+  useEffect(() => {
+    if (!selectedManualSegment) {
+      setManualMembers([])
+      return
+    }
+    void api
+      .campaignSegmentContacts(selectedManualSegment.id)
+      .then((result) => setManualMembers(result.items))
+      .catch((reason) =>
+        setError(
+          reason instanceof Error
+            ? reason.message
+            : 'No se pudieron cargar los contactos de la lista.',
+        ),
+      )
+  }, [selectedManualSegment?.id])
+
   async function run(action: () => Promise<void>) {
     setBusy(true)
     setError('')
@@ -235,6 +265,61 @@ export function CampaignsPage() {
         `Lista guardada con ${saved.previewCount} contactos que aceptaron promociones.`,
       )
       setPreview(null)
+      await refresh()
+    })
+  }
+
+  async function createManualSegment(event: FormEvent) {
+    event.preventDefault()
+    await run(async () => {
+      const segment = await api.createManualCampaignSegment(manualName)
+      setManualName('')
+      setSelectedSegment(segment.id)
+      setNotice(
+        `Lista manual «${segment.name}» creada. Ahora puedes agregar contactos.`,
+      )
+      await refresh()
+    })
+  }
+
+  async function addManualContact(event: FormEvent) {
+    event.preventDefault()
+    if (!selectedManualSegment) return
+    await run(async () => {
+      const contact = await api.addCampaignSegmentContact(
+        selectedManualSegment.id,
+        {
+          name: manualContactName,
+          phone: manualPhone,
+          optedIn: manualOptedIn,
+          ...(manualOptedIn ? { consentSource: manualConsentSource } : {}),
+        },
+      )
+      setManualContactName('')
+      setManualPhone('')
+      setManualOptedIn(false)
+      setManualConsentSource('')
+      setNotice(
+        contact.optedIn
+          ? 'Contacto agregado con consentimiento registrado.'
+          : 'Contacto agregado. No se incluirá en campañas hasta registrar su consentimiento.',
+      )
+      const result = await api.campaignSegmentContacts(selectedManualSegment.id)
+      setManualMembers(result.items)
+      await refresh()
+    })
+  }
+
+  async function removeManualContact(threadKey: string) {
+    if (!selectedManualSegment) return
+    await run(async () => {
+      await api.removeCampaignSegmentContact(
+        selectedManualSegment.id,
+        threadKey,
+      )
+      setManualMembers((members) =>
+        members.filter((member) => member.threadKey !== threadKey),
+      )
       await refresh()
     })
   }
@@ -371,79 +456,123 @@ export function CampaignsPage() {
             </div>
           </div>
           <p>
-            Busca términos mencionados por clientes, por ejemplo “fresas”. Solo
-            entran contactos con permiso de marketing registrado.
+            Crea listas manuales o encuentra clientes por lo que mencionaron en
+            sus conversaciones. La IA solo ayuda a sugerir criterios.
           </p>
-          <div className="campaign-assistant-suggest">
-            <label className="field-label">
-              Describe la audiencia para que el asistente sugiera términos
-              <textarea
-                rows={2}
-                value={segmentDescription}
-                onChange={(event) => setSegmentDescription(event.target.value)}
-                placeholder="Clientes que preguntaron por fresas con crema"
-                maxLength={500}
-              />
-            </label>
-            <button
-              className="secondary-button"
-              disabled={busy || segmentDescription.trim().length < 5}
-              onClick={() => void suggestSegment()}
+          <label className="field-label">
+            Cómo crear la lista
+            <select
+              value={listMode}
+              onChange={(event) =>
+                setListMode(event.target.value as 'DYNAMIC' | 'MANUAL')
+              }
             >
-              Sugerir con IA
-            </button>
-          </div>
-          <form
-            className="campaign-form"
-            onSubmit={(event) => void previewSegment(event)}
-          >
-            <label className="field-label">
-              Nombre de la lista
-              <input
-                value={segmentName}
-                onChange={(event) => setSegmentName(event.target.value)}
-                placeholder="Clientes interesados en fresas"
-                maxLength={120}
-              />
-            </label>
-            <label className="field-label">
-              Palabras o frases, separadas por coma
-              <input
-                value={terms}
-                onChange={(event) => setTerms(event.target.value)}
-                placeholder="fresas, fresas con crema"
-                required
-              />
-            </label>
-            <label className="field-label">
-              Cómo combinar los términos
-              <select
-                value={match}
-                onChange={(event) =>
-                  setMatch(event.target.value as 'ANY' | 'ALL')
-                }
+              <option value="MANUAL">Manual: yo agrego los contactos</option>
+              <option value="DYNAMIC">Desde conversaciones</option>
+            </select>
+          </label>
+          {listMode === 'DYNAMIC' ? (
+            <>
+              <div className="campaign-assistant-suggest">
+                <label className="field-label">
+                  Describe la audiencia para que la IA sugiera términos
+                  (opcional)
+                  <textarea
+                    rows={2}
+                    value={segmentDescription}
+                    onChange={(event) =>
+                      setSegmentDescription(event.target.value)
+                    }
+                    placeholder="Clientes que preguntaron por fresas con crema"
+                    maxLength={500}
+                  />
+                </label>
+                <button
+                  className="secondary-button"
+                  disabled={busy || segmentDescription.trim().length < 5}
+                  onClick={() => void suggestSegment()}
+                >
+                  Sugerir con IA
+                </button>
+              </div>
+              <form
+                className="campaign-form"
+                onSubmit={(event) => void previewSegment(event)}
               >
-                <option value="ANY">Cualquiera de los términos</option>
-                <option value="ALL">Todos los términos</option>
-              </select>
-            </label>
-            <label className="field-label">
-              Buscar mensajes de los últimos días
-              <input
-                type="number"
-                min={1}
-                max={365}
-                value={periodDays}
-                onChange={(event) => setPeriodDays(Number(event.target.value))}
-              />
-            </label>
-            <button
-              className="primary-button"
-              disabled={busy || !criteria.terms.length}
+                <label className="field-label">
+                  Nombre de la lista
+                  <input
+                    value={segmentName}
+                    onChange={(event) => setSegmentName(event.target.value)}
+                    placeholder="Clientes interesados en fresas"
+                    maxLength={120}
+                    required
+                  />
+                </label>
+                <label className="field-label">
+                  Palabras o frases, separadas por coma
+                  <input
+                    value={terms}
+                    onChange={(event) => setTerms(event.target.value)}
+                    placeholder="fresas, fresas con crema"
+                    required
+                  />
+                </label>
+                <label className="field-label">
+                  Cómo combinar los términos
+                  <select
+                    value={match}
+                    onChange={(event) =>
+                      setMatch(event.target.value as 'ANY' | 'ALL')
+                    }
+                  >
+                    <option value="ANY">Cualquiera de los términos</option>
+                    <option value="ALL">Todos los términos</option>
+                  </select>
+                </label>
+                <label className="field-label">
+                  Buscar mensajes de los últimos días
+                  <input
+                    type="number"
+                    min={1}
+                    max={365}
+                    value={periodDays}
+                    onChange={(event) =>
+                      setPeriodDays(Number(event.target.value))
+                    }
+                  />
+                </label>
+                <button
+                  className="primary-button"
+                  disabled={busy || !criteria.terms.length}
+                >
+                  Previsualizar lista
+                </button>
+              </form>
+            </>
+          ) : (
+            <form
+              className="campaign-form"
+              onSubmit={(event) => void createManualSegment(event)}
             >
-              Previsualizar lista
-            </button>
-          </form>
+              <label className="field-label">
+                Nombre de la lista
+                <input
+                  value={manualName}
+                  onChange={(event) => setManualName(event.target.value)}
+                  placeholder="Clientes invitados a la degustación"
+                  maxLength={120}
+                  required
+                />
+              </label>
+              <button
+                className="primary-button"
+                disabled={busy || !manualName.trim()}
+              >
+                Crear lista manual
+              </button>
+            </form>
+          )}
           {preview && (
             <div className="segment-preview">
               <strong>{preview.count} contactos elegibles</strong>
@@ -476,15 +605,22 @@ export function CampaignsPage() {
                   <span>
                     <strong>{segment.name}</strong>
                     <small>
-                      {segment.criteria.terms.join(' · ')} ·{' '}
-                      {segment.criteria.periodDays} días
+                      {segment.mode === 'MANUAL'
+                        ? `Manual · ${segment.memberCount} contactos`
+                        : 'terms' in segment.criteria
+                          ? `${segment.criteria.terms.join(' · ')} · ${segment.criteria.periodDays} días`
+                          : 'Lista dinámica'}
                     </small>
                   </span>
                   <button
                     className="text-button"
                     onClick={() => setSelectedSegment(segment.id)}
                   >
-                    {selectedSegment === segment.id ? 'Seleccionada' : 'Usar'}
+                    {selectedSegment === segment.id
+                      ? 'Seleccionada'
+                      : segment.mode === 'MANUAL'
+                        ? 'Administrar'
+                        : 'Usar'}
                   </button>
                 </div>
               ))
@@ -492,6 +628,86 @@ export function CampaignsPage() {
               <p className="muted-copy">Todavía no hay listas.</p>
             )}
           </div>
+          {selectedManualSegment && (
+            <div className="campaign-list-block">
+              <h3>Agregar a «{selectedManualSegment.name}»</h3>
+              <form
+                className="campaign-form"
+                onSubmit={(event) => void addManualContact(event)}
+              >
+                <label className="field-label">
+                  Nombre
+                  <input
+                    value={manualContactName}
+                    onChange={(event) =>
+                      setManualContactName(event.target.value)
+                    }
+                    placeholder="Nombre del cliente"
+                    maxLength={160}
+                  />
+                </label>
+                <label className="field-label">
+                  WhatsApp
+                  <input
+                    value={manualPhone}
+                    onChange={(event) => setManualPhone(event.target.value)}
+                    placeholder="50255551234"
+                    inputMode="tel"
+                    required
+                  />
+                </label>
+                <label className="contact-consent-actions">
+                  <input
+                    type="checkbox"
+                    checked={manualOptedIn}
+                    onChange={(event) => setManualOptedIn(event.target.checked)}
+                  />
+                  Ya dio permiso para recibir promociones
+                </label>
+                {manualOptedIn && (
+                  <label className="field-label">
+                    Fuente del permiso
+                    <input
+                      value={manualConsentSource}
+                      onChange={(event) =>
+                        setManualConsentSource(event.target.value)
+                      }
+                      placeholder="Formulario en tienda · 08/12/2026"
+                      required
+                      maxLength={240}
+                    />
+                  </label>
+                )}
+                <small>
+                  Sin consentimiento registrado, el contacto queda en la lista
+                  pero no se incluirá en campañas.
+                </small>
+                <button className="primary-button" disabled={busy}>
+                  Agregar contacto
+                </button>
+              </form>
+              {manualMembers.map((member) => (
+                <div className="campaign-segment-row" key={member.threadKey}>
+                  <span>
+                    <strong>{member.displayName}</strong>
+                    <small>
+                      {member.peerPhone} ·{' '}
+                      {member.optedIn
+                        ? 'Con permiso'
+                        : 'Sin permiso para promociones'}
+                    </small>
+                  </span>
+                  <button
+                    className="text-button"
+                    aria-label={`Quitar ${member.displayName} de la lista`}
+                    onClick={() => void removeManualContact(member.threadKey)}
+                  >
+                    <Trash2 size={15} /> Quitar
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
         <section className="settings-section campaign-create-section">

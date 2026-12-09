@@ -2,7 +2,8 @@ import type { FastifyPluginAsync } from 'fastify';
 import { Prisma, type PrismaClient } from '../../generated/prisma/client.ts';
 import type { createStaffAuthService } from '../auth/staff-auth.ts';
 import type { AgentConfigurationStore } from '../agent/agent-configuration.ts';
-import { findSegmentContacts, parseSegmentCriteria } from './campaign-segments.ts';
+import { conversationKey } from '../conversations/conversation-scope.ts';
+import { findSegmentContacts, findSegmentContactsForSegment, isManualSegment, parseSegmentCriteria } from './campaign-segments.ts';
 import { createMetaTemplateSync, readMetaMessagingLimit, templateBodyVariableCount } from './meta-campaigns.ts';
 
 interface CampaignRoutesOptions {
@@ -140,21 +141,131 @@ export const campaignsRoutes: FastifyPluginAsync<CampaignRoutesOptions> = async 
     }
   });
 
-  app.get('/campaigns/segments', async () => ({
-    items: await db.customerSegment.findMany({ orderBy: { updatedAt: 'desc' }, take: 200 }),
-  }));
+  app.get('/campaigns/segments', async () => {
+    const items = await db.customerSegment.findMany({
+      orderBy: { updatedAt: 'desc' }, take: 200,
+      include: { _count: { select: { members: true } } },
+    });
+    return {
+      items: items.map(({ _count, ...segment }) => ({
+        ...segment,
+        mode: isManualSegment(segment.criteria) ? 'MANUAL' : 'DYNAMIC',
+        memberCount: _count.members,
+      })),
+    };
+  });
 
   app.post('/campaigns/segments', async (request, reply) => {
-    if (!phoneNumberId || !/^\d+$/.test(phoneNumberId)) return reply.code(503).send({ message: 'Configura META_PHONE_NUMBER_ID en el servidor para segmentar audiencias de campaña.' });
     if (!object(request.body) || typeof request.body.name !== 'string') return reply.code(400).send({ message: 'Nombre de lista requerido.' });
     const name = request.body.name.trim();
-    const criteria = parseSegmentCriteria(request.body.criteria);
-    if (!name || name.length > 120 || !criteria) return reply.code(400).send({ message: 'Nombre o criterios inválidos.' });
-    const contacts = await findSegmentContacts(db, criteria, phoneNumberId);
+    const mode = request.body.mode === 'MANUAL' ? 'MANUAL' : 'DYNAMIC';
+    const criteria = mode === 'MANUAL' ? undefined : parseSegmentCriteria(request.body.criteria);
+    if (!name || name.length > 120 || (mode === 'DYNAMIC' && !criteria)) return reply.code(400).send({ message: 'Nombre o criterios inválidos.' });
+    if (mode === 'DYNAMIC' && (!phoneNumberId || !/^\d+$/.test(phoneNumberId))) return reply.code(503).send({ message: 'Configura META_PHONE_NUMBER_ID en el servidor para crear listas desde conversaciones.' });
     const token = sessionToken(request.headers.authorization)!;
     const staff = await auth.authenticate(token);
-    const segment = await db.customerSegment.create({ data: { name, description: typeof request.body.description === 'string' ? request.body.description.slice(0, 500) : null, criteria: criteria as unknown as Prisma.InputJsonValue, createdBy: staff!.email } });
-    return reply.code(201).send({ ...segment, previewCount: contacts.length });
+    const segment = await db.customerSegment.create({
+      data: {
+        name,
+        description: typeof request.body.description === 'string' ? request.body.description.slice(0, 500) : null,
+        criteria: (criteria ?? { mode: 'MANUAL' }) as unknown as Prisma.InputJsonValue,
+        createdBy: staff!.email,
+      },
+    });
+    return reply.code(201).send({ ...segment, mode, memberCount: 0, previewCount: 0 });
+  });
+
+  app.post<{ Params: { id: string } }>('/campaigns/segments/:id/contacts', async (request, reply) => {
+    if (!wabaId || !phoneNumberId || !/^\d+$/.test(wabaId) || !/^\d+$/.test(phoneNumberId)) {
+      return reply.code(503).send({ message: 'Configura META_WABA_ID y META_PHONE_NUMBER_ID para agregar contactos.' });
+    }
+    if (!object(request.body)) return reply.code(400).send({ message: 'Datos del contacto inválidos.' });
+    const phone = typeof request.body.phone === 'string' ? request.body.phone.replace(/[^\d]/g, '') : '';
+    const name = typeof request.body.name === 'string' ? request.body.name.trim() : '';
+    const optedIn = request.body.optedIn === true;
+    const consentSource = typeof request.body.consentSource === 'string' ? request.body.consentSource.trim() : '';
+    if (!/^\d{7,15}$/.test(phone) || name.length > 160 || typeof request.body.optedIn !== 'boolean') {
+      return reply.code(400).send({ message: 'Indica un nombre opcional, un teléfono válido y el estado del consentimiento.' });
+    }
+    if (optedIn && (!consentSource || consentSource.length > 240)) {
+      return reply.code(400).send({ message: 'Indica cómo y cuándo dio permiso para recibir promociones.' });
+    }
+    const segment = await db.customerSegment.findUnique({ where: { id: request.params.id } });
+    if (!segment) return reply.code(404).send({ message: 'Lista no encontrada.' });
+    if (!isManualSegment(segment.criteria)) return reply.code(409).send({ message: 'Solo se pueden agregar contactos manualmente a una lista manual.' });
+
+    const token = sessionToken(request.headers.authorization)!;
+    const staff = await auth.authenticate(token);
+    const existing = await db.whatsAppContact.findFirst({
+      where: { accountId: wabaId, phoneNumberId, peerPhone: phone },
+      select: { threadKey: true, peerUserId: true },
+    });
+    const priorMessage = existing ? null : await db.whatsAppMessage.findFirst({
+      where: { accountId: wabaId, phoneNumberId, peerPhone: phone, origin: 'CUSTOMER' },
+      orderBy: { sentAt: 'desc' }, select: { peerUserId: true },
+    });
+    const peerUserId = existing?.peerUserId ?? priorMessage?.peerUserId ?? null;
+    const threadKey = existing?.threadKey ?? conversationKey({
+      accountId: wabaId,
+      phoneNumberId,
+      peer: peerUserId ? { kind: 'bsuid', value: peerUserId } : { kind: 'phone', value: phone },
+    });
+    const contact = await db.whatsAppContact.upsert({
+      where: { threadKey },
+      create: {
+        threadKey, accountId: wabaId, phoneNumberId, peerPhone: phone, peerUserId,
+        customName: name || null,
+      },
+      update: name ? { customName: name } : {},
+    });
+    await db.customerSegmentMember.upsert({
+      where: { segmentId_threadKey: { segmentId: segment.id, threadKey } },
+      create: { segmentId: segment.id, threadKey, addedBy: staff!.email },
+      update: {},
+    });
+    if (optedIn) {
+      await db.whatsAppMarketingConsent.upsert({
+        where: { threadKey },
+        create: { threadKey, optedIn: true, source: consentSource, updatedBy: staff!.email },
+        update: { optedIn: true, source: consentSource, updatedBy: staff!.email },
+      });
+    }
+    const consent = await db.whatsAppMarketingConsent.findUnique({ where: { threadKey }, select: { optedIn: true, source: true } });
+    return reply.code(201).send({
+      threadKey,
+      displayName: contact.customName ?? contact.metaName ?? phone,
+      peerPhone: phone,
+      optedIn: consent?.optedIn ?? false,
+    });
+  });
+
+  app.get<{ Params: { id: string } }>('/campaigns/segments/:id/contacts', async (request, reply) => {
+    const segment = await db.customerSegment.findUnique({ where: { id: request.params.id } });
+    if (!segment) return reply.code(404).send({ message: 'Lista no encontrada.' });
+    if (!isManualSegment(segment.criteria)) return reply.code(409).send({ message: 'Esta lista se genera desde conversaciones.' });
+    const members = await db.customerSegmentMember.findMany({
+      where: { segmentId: segment.id },
+      include: { contact: { include: { marketingConsent: { select: { optedIn: true, source: true } } } } },
+      orderBy: { addedAt: 'desc' },
+      take: 500,
+    });
+    return {
+      items: members.map(({ contact }) => ({
+        threadKey: contact.threadKey,
+        displayName: contact.customName ?? contact.metaName ?? contact.peerPhone ?? 'Contacto',
+        peerPhone: contact.peerPhone,
+        optedIn: contact.marketingConsent?.optedIn ?? false,
+      })),
+    };
+  });
+
+  app.delete<{ Params: { id: string; threadKey: string } }>('/campaigns/segments/:id/contacts/:threadKey', async (request, reply) => {
+    if (!/^[a-f0-9]{64}$/.test(request.params.threadKey)) return reply.code(400).send({ message: 'Contacto inválido.' });
+    const segment = await db.customerSegment.findUnique({ where: { id: request.params.id } });
+    if (!segment) return reply.code(404).send({ message: 'Lista no encontrada.' });
+    if (!isManualSegment(segment.criteria)) return reply.code(409).send({ message: 'Esta lista se genera desde conversaciones.' });
+    await db.customerSegmentMember.deleteMany({ where: { segmentId: segment.id, threadKey: request.params.threadKey } });
+    return reply.code(204).send();
   });
 
   app.delete<{ Params: { id: string } }>('/campaigns/segments/:id', async (request, reply) => {
@@ -214,9 +325,7 @@ export const campaignsRoutes: FastifyPluginAsync<CampaignRoutesOptions> = async 
     const campaign = await db.whatsAppCampaign.findUnique({ where: { id: request.params.id }, include: { segment: true, template: true } });
     if (!campaign || campaign.status !== 'DRAFT') return reply.code(404).send({ message: 'No se encontró un borrador para revisar.' });
     if (campaign.template.status !== 'APPROVED' || campaign.template.category !== 'MARKETING') return reply.code(409).send({ message: 'La plantilla ya no está aprobada para marketing.' });
-    const criteria = parseSegmentCriteria(campaign.segment.criteria);
-    if (!criteria) return reply.code(409).send({ message: 'Los criterios de la lista no son válidos.' });
-    const contacts = await findSegmentContacts(db, criteria, phoneNumberId);
+    const contacts = await findSegmentContactsForSegment(db, campaign.segment, phoneNumberId);
     const since = new Date(Date.now() - 7 * 86_400_000);
     const recent = await db.whatsAppCampaignRecipient.findMany({ where: { threadKey: { in: contacts.map((contact) => contact.threadKey) }, status: 'SENT', sentAt: { gte: since } }, select: { threadKey: true }, distinct: ['threadKey'] });
     const recentKeys = new Set(recent.map(({ threadKey }) => threadKey));
@@ -233,9 +342,7 @@ export const campaignsRoutes: FastifyPluginAsync<CampaignRoutesOptions> = async 
     const campaign = await db.whatsAppCampaign.findUnique({ where: { id: request.params.id }, include: { segment: true, template: true } });
     if (!campaign || campaign.status !== 'DRAFT') return reply.code(409).send({ message: 'Solo se pueden programar campañas en borrador.' });
     if (campaign.template.status !== 'APPROVED' || campaign.template.category !== 'MARKETING') return reply.code(409).send({ message: 'La plantilla ya no está aprobada para marketing.' });
-    const criteria = parseSegmentCriteria(campaign.segment.criteria);
-    if (!criteria) return reply.code(409).send({ message: 'Los criterios de la lista no son válidos.' });
-    const contacts = await findSegmentContacts(db, criteria, phoneNumberId);
+    const contacts = await findSegmentContactsForSegment(db, campaign.segment, phoneNumberId);
     const coolingOff = Date.now() - 7 * 86_400_000;
     const recentlyMessaged = await db.whatsAppCampaignRecipient.findMany({ where: { threadKey: { in: contacts.map((contact) => contact.threadKey) }, status: 'SENT', sentAt: { gte: new Date(coolingOff) } }, select: { threadKey: true }, distinct: ['threadKey'] });
     const suppressed = new Set(recentlyMessaged.map(({ threadKey }) => threadKey));

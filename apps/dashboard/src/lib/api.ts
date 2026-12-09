@@ -141,7 +141,10 @@ export interface DashboardStats {
   orders: Record<'PLACED' | 'PENDING_PAYMENT' | 'NEEDS_HUMAN' | 'CANCELLED', number> & { registered: number; lostOpportunities: number };
 }
 export interface MarketingConsent { threadKey: string; optedIn: boolean; source: string | null; updatedAt: string | null }
-export interface CampaignSegment { id: string; name: string; description: string | null; criteria: { terms: string[]; match: 'ANY' | 'ALL'; periodDays: number }; createdAt: string }
+export type DynamicCampaignSegmentCriteria = { terms: string[]; match: 'ANY' | 'ALL'; periodDays: number }
+export type CampaignSegmentCriteria = DynamicCampaignSegmentCriteria | { mode: 'MANUAL' }
+export interface CampaignSegment { id: string; name: string; description: string | null; criteria: CampaignSegmentCriteria; mode: 'MANUAL' | 'DYNAMIC'; memberCount: number; createdAt: string }
+export interface CampaignSegmentContact { threadKey: string; displayName: string; peerPhone: string | null; optedIn: boolean }
 export interface MetaMessageTemplate { id: string; name: string; language: string; category: string; status: string; quality: string | null; components: unknown }
 export interface WhatsAppCampaign { id: string; name: string; status: string; scheduledAt: string | null; sentCount: number; failedCount: number; deliveredCount: number; respondedCount: number; convertedCount: number; attributedRevenue: number; costPerMessageCents: number; recipientCounts: Record<string, number>; template: { name: string; language: string; category: string; status: string }; segment: { name: string } }
 export interface CampaignCapacity { tier: string; limit: number; used: number; reserve: number; available: number; windowHours: number }
@@ -242,9 +245,13 @@ export const api = {
   campaignCapacity: () => request<CampaignCapacity>('/campaigns/capacity'),
   syncCampaignTemplates: () => request<{ synced: number }>('/campaigns/templates/sync', { method: 'POST' }),
   campaignSegments: () => request<{ items: CampaignSegment[] }>('/campaigns/segments'),
-  previewCampaignSegment: (criteria: CampaignSegment['criteria']) => request<{ count: number; items: Array<{ threadKey: string; displayName: string; peerPhone: string | null }> }>('/campaigns/segments/preview', { method: 'POST', body: JSON.stringify({ criteria }) }),
-  suggestCampaignSegment: (description: string) => request<{ criteria: CampaignSegment['criteria'] }>('/campaigns/segments/suggest', { method: 'POST', body: JSON.stringify({ description }) }),
-  createCampaignSegment: (name: string, criteria: CampaignSegment['criteria']) => request<CampaignSegment & { previewCount: number }>('/campaigns/segments', { method: 'POST', body: JSON.stringify({ name, criteria }) }),
+  createManualCampaignSegment: (name: string) => request<CampaignSegment>('/campaigns/segments', { method: 'POST', body: JSON.stringify({ name, mode: 'MANUAL' }) }),
+  campaignSegmentContacts: (id: string) => request<{ items: CampaignSegmentContact[] }>(`/campaigns/segments/${encodeURIComponent(id)}/contacts`),
+  addCampaignSegmentContact: (id: string, input: { name: string; phone: string; optedIn: boolean; consentSource?: string }) => request<CampaignSegmentContact>(`/campaigns/segments/${encodeURIComponent(id)}/contacts`, { method: 'POST', body: JSON.stringify(input) }),
+  removeCampaignSegmentContact: (id: string, threadKey: string) => request<void>(`/campaigns/segments/${encodeURIComponent(id)}/contacts/${encodeURIComponent(threadKey)}`, { method: 'DELETE' }),
+  previewCampaignSegment: (criteria: DynamicCampaignSegmentCriteria) => request<{ count: number; items: Array<{ threadKey: string; displayName: string; peerPhone: string | null }> }>('/campaigns/segments/preview', { method: 'POST', body: JSON.stringify({ criteria }) }),
+  suggestCampaignSegment: (description: string) => request<{ criteria: DynamicCampaignSegmentCriteria }>('/campaigns/segments/suggest', { method: 'POST', body: JSON.stringify({ description }) }),
+  createCampaignSegment: (name: string, criteria: Exclude<CampaignSegmentCriteria, { mode: 'MANUAL' }>) => request<CampaignSegment & { previewCount: number }>('/campaigns/segments', { method: 'POST', body: JSON.stringify({ name, criteria }) }),
   deleteCampaignSegment: (id: string) => request<void>(`/campaigns/segments/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   campaigns: () => request<{ items: WhatsAppCampaign[] }>('/campaigns'),
   createCampaign: (input: { name: string; templateId: string; segmentId: string; variables: string[]; headerImageUrl?: string; costPerMessageQ: number }) => request<{ id: string; status: string }>('/campaigns', { method: 'POST', body: JSON.stringify(input) }),

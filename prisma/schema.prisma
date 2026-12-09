@@ -53,6 +53,7 @@ model WhatsAppContact {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
   marketingConsent WhatsAppMarketingConsent?
+  segmentMemberships CustomerSegmentMember[]
 
   @@index([accountId, phoneNumberId, peerPhone], map: "wa_contact_phone")
   @@index([accountId, phoneNumberId, peerUserId], map: "wa_contact_user")
@@ -95,8 +96,21 @@ model CustomerSegment {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   campaigns   WhatsAppCampaign[]
+  members     CustomerSegmentMember[]
 
   @@index([updatedAt], map: "customer_segment_updated")
+}
+
+model CustomerSegmentMember {
+  segmentId String          @db.Char(36)
+  segment   CustomerSegment @relation(fields: [segmentId], references: [id], onDelete: Cascade)
+  threadKey String          @db.Char(64)
+  contact   WhatsAppContact @relation(fields: [threadKey], references: [threadKey], onDelete: Cascade)
+  addedBy   String          @db.VarChar(254)
+  addedAt   DateTime        @default(now())
+
+  @@id([segmentId, threadKey])
+  @@index([threadKey], map: "customer_segment_member_contact")
 }
 
 model WhatsAppTemplate {
