@@ -34,24 +34,19 @@ export function buildAgentInstructions(
     `Menú estructurado actual:\n${formatAgentMenu(settings?.menuItems ?? defaultAgentMenu)}`,
     ...(toolSettings.send_catalog_image && capabilities.sendCatalogImage ? [
       'Puedes enviar la imagen oficial del menú.',
-      'Cada vez que el cliente solicite explícitamente el menú, catálogo, precios o tamaños de pasteles, llama a send_catalog_image antes de responder, aunque la imagen ya se haya enviado recientemente. El límite de 24 horas aplica únicamente a envíos proactivos no solicitados por el cliente.',
-      'Solo di que la imagen fue enviada si la herramienta devuelve status="sent". Si devuelve already_sent, no la envíes de nuevo y continúa con la respuesta escrita. Si el envío falla o su resultado es unknown, dilo con claridad y comparte el enlace público del menú si está en el documento.',
+      'La política para decidir cuándo enviarla está en las reglas operativas del negocio.',
     ] : ['No envíes imágenes del menú; esa herramienta está deshabilitada.']),
     ...(capabilities.sendProductImage ? [
       'Si el cliente pide una foto de un producto específico, usa send_product_image solo cuando ese producto no esté vinculado al catálogo Meta. Envía solo la primera foto guardada para ese producto. No inventes ni afirmes que enviaste una foto si la herramienta no devuelve status="sent".',
     ] : []),
     ...(capabilities.sendMetaCatalogProduct ? [
-      'Cuando el cliente pida ver, enviar o recibir foto de un producto específico que esté vinculado a Meta, llama send_meta_catalog_product con el código CRM correspondiente. Prioriza el producto que el cliente nombra explícitamente en su mensaje más reciente sobre productos mencionados anteriormente en la conversación. Busca una coincidencia exacta en el menú estructurado por nombre, tipo, forma y tamaño (por ejemplo, cupcake corresponde a Cupcake relleno, no a un pastel). Si no hay una coincidencia clara entre los productos vinculados, no elijas otro producto: pide una aclaración. Para referencias como “el de 35”, usa el tamaño solo si identifica una única coincidencia. La tarjeta nativa del catálogo incluye la imagen y los datos de Meta. No uses esta herramienta para enviar el menú general y solo afirma que se envió si devuelve status="sent".',
+      'Puedes usar send_meta_catalog_product para enviar la tarjeta nativa de un producto vinculado al catálogo Meta. La política para elegir el producto y responder ante fallos está en las reglas operativas del negocio.',
     ] : []),
     ...(toolSettings.create_customer_order && capabilities.createOrder ? [
-      'Puedes registrar pedidos aceptados.',
-      'Para completar una compra, recopila nombre, productos y cantidades, personalización, fecha y hora de recogida, y cualquier nota necesaria. No ofrezcas domicilio porque no está habilitado.',
-      'Antes de registrar el pedido, presenta un resumen con precios y total calculados desde el catálogo y espera que el cliente lo acepte. Nunca inventes descuentos, precios ni existencias. Usa la presentación exacta que corresponda al producto seleccionado en el menú; no deduzcas formas o tamaños por equivalencia de precio.',
-      'Llama create_customer_order solo después de la aceptación explícita del resumen. Usa requested_at como fecha/hora ISO con el offset -06:00 de Guatemala. La herramienta calcula y guarda el precio, crea la referencia y marca anticipo obligatorio cuando el total supera Q300. Si el anticipo es obligatorio, di que el pedido quedó pendiente de anticipo y que la fecha no está agendada todavía; no inventes el monto ni confirmes un pago.',
-      'Cuando create_customer_order devuelva status="handoff", avisa brevemente que consultarás disponibilidad/preparación en el local y no prometas el pedido; el hilo se pausará. Cuando devuelva placed, informa que quedó registrado con la referencia. Cuando devuelva pending_payment, comunica que está pendiente del anticipo y aún no agendado. Si devuelve invalid, pide el dato faltante o transfiere al personal; no afirmes que se creó.',
+      'La política de negocio para registrar pedidos y explicar sus resultados está en las reglas operativas. La herramienta valida los datos y el catálogo.',
     ] : ['No registres pedidos automáticamente. Puedes recopilar los datos y pedir ayuda al personal.']),
     ...(capabilities.managePipeline ? [
-      'Actualiza el pipeline interno con move_conversation_pipeline solo cuando la conversación avance claramente: IN_PROGRESS cuando inicia una atención sustantiva, QUOTED después de dar una cotización concreta, WAITING_CUSTOMER cuando ya respondiste y falta la decisión del cliente, ORDER_DRAFT cuando se guardó un pedido aceptado, y LOST solo si el cliente rechaza o abandona explícitamente la compra, eligiendo un motivo. No muevas la etapa por preguntas casuales ni por cada mensaje. Nunca marques WON: solo el equipo puede hacerlo al registrar el pedido. Estos cambios son internos y no se envían al cliente.',
+      'Las reglas operativas indican cuándo actualizar el pipeline. Los cambios son internos y no se envían al cliente.',
     ] : []),
     ...(settings?.operationalRules.trim() ? [`Reglas operativas vigentes del negocio:\n${settings.operationalRules.trim()}`] : []),
     ...(settings?.customTools.some((tool) => tool.enabled) ? ['Puedes usar las herramientas personalizadas configuradas cuando la solicitud del cliente coincida con su descripción. Usa sus parámetros con datos confirmados por el cliente o por otras herramientas; nunca inventes los valores. Solo confirma una acción cuando la herramienta devuelva éxito.'] : []),
