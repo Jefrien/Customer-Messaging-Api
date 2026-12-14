@@ -2,6 +2,7 @@ import { errorDetails } from './infrastructure/error-details.ts';
 import { createPrismaClient } from './infrastructure/prisma.ts';
 import { createRedisWorkerSignal } from './infrastructure/redis-worker-signal.ts';
 import { runAgentWorker } from './modules/agent/agent-worker.ts';
+import { runAgentPauseExpiryWorker } from './modules/agent/agent-pause-expiry-worker.ts';
 import { createOpenAIAgent } from './modules/agent/openai-agent.ts';
 import { createAgentReplyRepository } from './modules/agent/prisma-agent-replies.ts';
 import { createAgentReplySender } from './modules/agent/send-agent-reply.ts';
@@ -130,6 +131,19 @@ try {
     throw new Error('Configure OPENAI_API_KEY or save an OpenAI API key in CRM settings');
   }
   console.info('Background worker connected');
+  const pauseExpiryTask = runAgentPauseExpiryWorker({
+    db,
+    signal: shutdown.signal,
+    logResumed(count) {
+      console.info('Automatically resumed conversations after temporary agent pause expired', { count, pauseDurationDays: 5 });
+    },
+    logError(error) {
+      console.error('Agent pause expiry check failed', {
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+        message: error instanceof Error ? error.message.slice(0, 300) : 'Unknown error',
+      });
+    },
+  });
   const pushTask = pushNotificationsEnabled === 'true'
     ? createFirebaseFcmSender(firebaseServiceAccountPath!, pushDevices).then((send) => {
         console.info('Push notification worker started');
@@ -243,11 +257,7 @@ try {
   } else {
     console.info('Agent worker idle; queued messages will wait until AGENT_ENABLED=true');
   }
-  if (!pushTask && !agentTask && !campaignTask) {
-    await new Promise<void>((resolve) => shutdown.signal.addEventListener('abort', () => resolve(), { once: true }));
-  } else {
-    await Promise.all([agentTask, pushTask, campaignTask].filter((task): task is Promise<void> => Boolean(task)));
-  }
+  await Promise.all([pauseExpiryTask, agentTask, pushTask, campaignTask].filter((task): task is Promise<void> => Boolean(task)));
 } finally {
   await db.$disconnect();
 }
